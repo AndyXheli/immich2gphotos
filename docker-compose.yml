@@ -14,7 +14,7 @@ services:
       # Strongly recommended (basic auth; any username)
       APP_PASSWORD: ""
       # Optional - can also be set in the UI
-      # IMMICH_URL: "http://immich_server:2283"
+      # IMMICH_URL: "https://immich.example.com"
       # IMMICH_API_KEY: ""
     # To reach Immich by container name, join Immich's network:
     # networks: [immich_default]

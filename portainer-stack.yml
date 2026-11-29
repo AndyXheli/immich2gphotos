@@ -1,12 +1,12 @@
 # immich2gphotos - Portainer stack
-# Portainer: Stacks -> Add stack -> Web editor (paste this) or Repository (path: portainer-stack.yml)
-# Set the variables below under "Environment variables" in the stack editor.
+# Portainer: Stacks -> Add stack -> Repository (compose path: portainer-stack.yml) or Web editor (paste this)
+# Set these under "Environment variables" in the stack editor:
 #
-#   PUBLIC_URL      URL you open the app at, e.g. https://gphotos-migrate.example.com
+#   PUBLIC_URL      URL you open the app at, e.g. https://gphotos.example.com
 #                   (Google OAuth redirect URI = PUBLIC_URL + /oauth/callback)
 #   APP_PASSWORD    Basic-auth password for the UI (any username)
-#   IMMICH_NETWORK  Docker network Immich runs on (default: immich_default)
-#   HOST_PORT       Host port to publish (default: 8080)
+#   IMMICH_API_KEY  Optional - can also be entered in the UI
+#   HOST_PORT       Optional host port (default 8080)
 
 services:
   immich2gphotos:
@@ -18,29 +18,18 @@ services:
     environment:
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
       APP_PASSWORD: ${APP_PASSWORD}
-      # Pre-fill Immich connection (reachable by container name over the shared network)
-      IMMICH_URL: ${IMMICH_URL:-http://immich_server:2283}
+      IMMICH_URL: ${IMMICH_URL:-}
       IMMICH_API_KEY: ${IMMICH_API_KEY:-}
       TZ: ${TZ:-UTC}
     volumes:
       - immich2gphotos-data:/data
-    networks:
-      - default
-      - immich
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=5)"]
       interval: 60s
       timeout: 10s
       retries: 3
       start_period: 20s
-    labels:
-      - "com.centurylinklabs.watchtower.enable=true"
 
 volumes:
   immich2gphotos-data:
     name: immich2gphotos-data
-
-networks:
-  immich:
-    name: ${IMMICH_NETWORK:-immich_default}
-    external: true
