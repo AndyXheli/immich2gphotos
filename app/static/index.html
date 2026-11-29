@@ -119,6 +119,17 @@
         <span id="secretStatus" class="pill">Missing</span>
       </div>
     </div>
+    <div id="gPaste" style="display:none; margin-top:12px">
+      <p class="muted" style="margin:0 0 6px">
+        You're on a plain-http IP address, which Google won't send the sign-in back to. Instead:
+        <b>1.</b> Click Connect (opens a new tab) and sign in.
+        <b>2.</b> The tab ends on a "can't reach localhost" page – that's expected. Copy the <b>whole address bar</b>.
+        <b>3.</b> Paste it here.</p>
+      <div class="row" style="margin-top:6px">
+        <input type="text" id="pasteUrl" placeholder="http://localhost:8080/oauth/callback?state=…&code=…" style="flex:1">
+        <button class="primary" onclick="completeGoogle()">Finish</button>
+      </div>
+    </div>
     <div class="row">
       <a class="btn primary" id="gConnect" href="/api/google/login">Connect Google account</a>
       <button class="danger" id="gDisconnect" onclick="disconnectGoogle()" style="display:none">Disconnect</button>
@@ -227,6 +238,13 @@ async function uploadSecret(input) {
   toast('Client JSON saved'); refresh();
 }
 
+async function completeGoogle() {
+  try {
+    await api('/api/google/complete', { method: 'POST', body: JSON.stringify({ url: $('pasteUrl').value }) });
+    $('pasteUrl').value = ''; toast('Google Photos connected'); refresh();
+  } catch (e) { toast(e.message); }
+}
+
 async function disconnectGoogle() { await api('/api/google/disconnect', { method: 'POST' }); refresh(); }
 
 async function loadAlbums() {
@@ -297,6 +315,8 @@ async function refresh() {
     g.client_secret === 'web' ? 'Web client saved' : g.client_secret ? 'Wrong type – use Web application' : 'Missing');
   $('gNoSecret').style.display = g.connected ? 'none' : 'block';
   $('gConnect').style.display = g.connected ? 'none' : '';
+  $('gConnect').target = g.mode === 'paste' ? '_blank' : '';
+  $('gPaste').style.display = !g.connected && g.mode === 'paste' ? 'block' : 'none';
   $('gConnect').style.pointerEvents = g.client_secret ? '' : 'none';
   $('gConnect').style.opacity = g.client_secret ? '' : '.5';
   $('gDisconnect').style.display = g.connected ? '' : 'none';

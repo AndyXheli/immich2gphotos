@@ -68,7 +68,22 @@ def public_url(request: Request):
     return (ENV_PUBLIC_URL or load_config().get("public_url") or str(request.base_url)).rstrip("/")
 
 
+LOOPBACK_REDIRECT = "http://localhost:8080/oauth/callback"
+
+
+def oauth_mode(request: Request):
+    """'direct' when Google can redirect back to us; 'paste' for plain-http IP/LAN access,
+    which Google rejects - then we use the localhost loopback URI and the user pastes it back."""
+    from urllib.parse import urlparse
+    u = urlparse(public_url(request))
+    if u.scheme == "https" or u.hostname in ("localhost", "127.0.0.1"):
+        return "direct"
+    return "paste"
+
+
 def redirect_uri(request: Request):
+    if oauth_mode(request) == "paste":
+        return LOOPBACK_REDIRECT
     return public_url(request) + "/oauth/callback"
 
 
@@ -145,7 +160,9 @@ def state(request: Request):
                    "password_locked": bool(ENV_PASSWORD)},
         "google": {"connected": bool(creds and creds.refresh_token),
                    "client_secret": client_secret_type(),
-                   "redirect_uri": redirect_uri(request)},
+                   "redirect_uri": redirect_uri(request),
+                   "mode": oauth_mode(request),
+                   "app_url": public_url(request)},
         "migration": migrator.snapshot(),
     }
 
@@ -246,6 +263,29 @@ def oauth_callback(request: Request, state: str = "", error: str = ""):
         return RedirectResponse(f"/?google_error={str(e)[:100]}")
     save_creds(flow.credentials)
     return RedirectResponse("/?google=connected")
+
+
+@app.post("/api/google/complete")
+async def google_complete(request: Request):
+    """Paste mode: user pastes the http://localhost:8080/oauth/callback?... URL from their address bar."""
+    from urllib.parse import parse_qs, urlparse
+    pasted = ((await request.json()).get("url") or "").strip()
+    query = urlparse(pasted).query
+    params = parse_qs(query)
+    if "error" in params:
+        raise HTTPException(400, f"Google returned: {params['error'][0]}")
+    if "code" not in params or "state" not in params:
+        raise HTTPException(400, "That doesn't look like the callback URL - copy the whole address bar")
+    with _flock:
+        flow = _flows.pop(params["state"][0], None)
+    if not flow:
+        raise HTTPException(400, "Sign-in session expired or already used - click Connect again")
+    try:
+        flow.fetch_token(authorization_response=f"{flow.redirect_uri}?{query}")
+    except Exception as e:
+        raise HTTPException(400, f"Token exchange failed: {e}")
+    save_creds(flow.credentials)
+    return {"ok": True}
 
 
 @app.post("/api/google/disconnect")
