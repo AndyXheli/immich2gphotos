@@ -35,7 +35,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # ----------------------------------------------------------------------------- auth
 @app.middleware("http")
 async def basic_auth(request: Request, call_next):
-    if APP_PASSWORD and request.url.path != "/oauth/callback":
+    if APP_PASSWORD and request.url.path not in ("/oauth/callback", "/healthz"):
         hdr = request.headers.get("authorization", "")
         ok = False
         if hdr.startswith("Basic "):
@@ -95,6 +95,11 @@ def client_secret_type():
 
 
 # ----------------------------------------------------------------------------- routes
+@app.get("/healthz")
+def healthz():
+    return {"ok": True, "running": migrator.running}
+
+
 @app.get("/")
 def index():
     return FileResponse(os.path.join(HERE, "static", "index.html"))
