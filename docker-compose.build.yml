@@ -10,9 +10,9 @@ services:
     environment:
       # Must match how you open the app in the browser.
       # Google only allows http:// for localhost - use an https domain (e.g. via Nginx Proxy Manager) otherwise.
-      PUBLIC_URL: "http://localhost:8080"
+      # PUBLIC_URL: "https://gphotos.example.com"   # optional, also settable in the UI
       # Strongly recommended if reachable from your LAN/internet (username can be anything)
-      APP_PASSWORD: ""
+      # APP_PASSWORD: ""   # optional, also settable in the UI
       # Optional - can also be set in the UI
       # IMMICH_URL: "https://immich.example.com"
       # IMMICH_API_KEY: ""

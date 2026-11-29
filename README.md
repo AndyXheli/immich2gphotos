@@ -15,7 +15,7 @@ A self-hosted web app that copies your Immich library and albums to Google Photo
 
 The image is published to `ghcr.io/andyxheli/immich2gphotos:latest` (amd64 + arm64). It's rebuilt on every push to `main`. Tags like `v1.0.0` also publish `1.0.0` and `1.0`.
 
-**Portainer / any stack manager:** paste [`docker-compose.yml`](docker-compose.yml) as a stack, set `PUBLIC_URL` and `APP_PASSWORD`, and deploy.
+**Portainer:** Stacks → Add stack → Repository, compose path `portainer-stack.yml`. No environment variables are needed. Set the public URL, password, Immich, and Google in the web UI. Env vars, if you set them, override the UI.
 
 **CLI:**
 ```bash
@@ -23,7 +23,8 @@ docker compose pull && docker compose up -d
 ```
 To build locally instead, use `docker compose -f docker-compose.build.yml up -d --build`.
 
-Open `PUBLIC_URL`, then:
+Open the app, then:
+0. **App access**: set a password. If the app is behind a proxy, also set the public URL. It's auto-detected otherwise.
 1. **Immich**: enter the server URL and an API key (Account Settings → API Keys). Click **Save & test**.
 2. **Google Photos**: upload the client JSON, then click **Connect Google account**.
 3. **What to migrate**: choose whether to include archived photos, whether to recreate albums, and which albums.
@@ -33,7 +34,7 @@ You can close the browser and the migration keeps running. Stop it at any time; 
 
 ## Notes
 - All state lives in `./data`: progress DB, config, OAuth token, and client secret. These files are created with `600` permissions.
-- Set `APP_PASSWORD` if the app is reachable by anyone else. The app holds your Immich key and Google token.
+- Set a password in **App access** (or with `APP_PASSWORD`). The app holds your Immich key and Google token.
 - Uploads are stored at original quality and count against your Google storage.
 - Live Photos: only the still image is uploaded. Trashed, hidden, and locked assets are skipped. Duplicates (same checksum) are uploaded once.
 - **Reset progress** makes the app forget what it already uploaded. Running again after a reset creates duplicates in Google Photos.

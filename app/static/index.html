@@ -71,6 +71,27 @@
 </header>
 
 <main>
+  <!-- Access -->
+  <section class="card wide">
+    <h2><span class="step" id="s0">0</span> App access <span id="pwStatus" class="pill">–</span></h2>
+    <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 16px">
+      <div>
+        <label>Public URL (address you open this app at)</label>
+        <input type="text" id="publicUrl" placeholder="Auto-detect from browser">
+        <div class="muted" id="publicUrlHint" style="margin-top:4px"></div>
+      </div>
+      <div>
+        <label>App password <span class="muted">(min 8 chars · browser asks for it, any username)</span></label>
+        <input type="password" id="newPassword" placeholder="Set a new password" autocomplete="new-password">
+        <div class="muted" id="pwHint" style="margin-top:4px"></div>
+      </div>
+    </div>
+    <div class="row">
+      <button class="primary" onclick="saveSettings()">Save</button>
+      <button class="danger" id="btnRemovePw" onclick="removePassword()" style="display:none">Remove password</button>
+    </div>
+  </section>
+
   <!-- Immich -->
   <section class="card">
     <h2><span class="step" id="s1">1</span> Immich</h2>
@@ -182,6 +203,22 @@ async function saveImmich() {
   } catch (e) { setPill('immichStatus', 'err', 'Failed'); toast(e.message); }
 }
 
+async function saveSettings() {
+  const pw = $('newPassword').value;
+  try {
+    await api('/api/settings', { method: 'POST', body: JSON.stringify({
+      public_url: $('publicUrl').value, new_password: pw || undefined }) });
+    $('newPassword').value = '';
+    toast(pw ? 'Saved – your browser will now ask for the password' : 'Saved');
+    if (pw) setTimeout(() => location.reload(), 1200); else refresh();
+  } catch (e) { toast(e.message); }
+}
+async function removePassword() {
+  if (!confirm('Remove the app password? Anyone who can reach this URL could use it.')) return;
+  try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ remove_password: true }) }); refresh(); }
+  catch (e) { toast(e.message); }
+}
+
 async function uploadSecret(input) {
   const fd = new FormData(); fd.append('file', input.files[0]);
   const r = await fetch('/api/google/client-secret', { method: 'POST', body: fd });
@@ -238,6 +275,17 @@ let lastLogCount = -1;
 async function refresh() {
   let s; try { s = await api('/api/state'); } catch { return; }
   const c = s.config, g = s.google, m = s.migration;
+
+  if (document.activeElement !== $('publicUrl')) $('publicUrl').value = c.public_url;
+  $('publicUrl').disabled = c.public_url_locked;
+  $('publicUrlHint').textContent = c.public_url_locked ? 'Set by PUBLIC_URL environment variable'
+    : c.public_url ? '' : 'Auto-detected: ' + g.redirect_uri.replace(/\/oauth\/callback$/, '');
+  $('newPassword').disabled = c.password_locked;
+  $('newPassword').placeholder = c.password_set ? 'Enter a new password to change it' : 'Set a password';
+  $('pwHint').textContent = c.password_locked ? 'Set by APP_PASSWORD environment variable' : '';
+  $('btnRemovePw').style.display = c.password_set && !c.password_locked ? '' : 'none';
+  setPill('pwStatus', c.password_set ? 'ok' : 'warn', c.password_set ? 'Password protected' : 'No password – anyone with the URL can use it');
+  $('s0').classList.toggle('done', c.password_set);
 
   if (document.activeElement !== $('immichUrl')) $('immichUrl').value = c.immich_url;
   $('keyHint').textContent = c.immich_key_hint ? `(saved ${c.immich_key_hint})` : '';

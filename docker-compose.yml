@@ -10,9 +10,9 @@ services:
     environment:
       # Must match the address you open in the browser (and the Google OAuth redirect URI).
       # Google allows http:// only for localhost - otherwise use an https domain via your reverse proxy.
-      PUBLIC_URL: "http://localhost:8080"
+      # PUBLIC_URL: "https://gphotos.example.com"   # optional, also settable in the UI
       # Strongly recommended (basic auth; any username)
-      APP_PASSWORD: ""
+      # APP_PASSWORD: ""   # optional, also settable in the UI
       # Optional - can also be set in the UI
       # IMMICH_URL: "https://immich.example.com"
       # IMMICH_API_KEY: ""

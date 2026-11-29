@@ -1,6 +1,7 @@
 """immich2gphotos web app - FastAPI backend."""
 
 import base64
+import hashlib
 import json
 import os
 import secrets
@@ -14,16 +15,15 @@ from google_auth_oauthlib.flow import Flow
 from migrator import SCOPES, GPhotos, Immich, Migrator
 
 DATA = os.environ.get("DATA_DIR", "/data")
-PUBLIC_URL = os.environ.get("PUBLIC_URL", "http://localhost:8080").rstrip("/")
-APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
+# Both optional - everything can be configured in the UI. Env vars override the UI if set.
+ENV_PUBLIC_URL = os.environ.get("PUBLIC_URL", "").rstrip("/")
+ENV_PASSWORD = os.environ.get("APP_PASSWORD", "")
 CONFIG = os.path.join(DATA, "config.json")
 CLIENT_SECRET = os.path.join(DATA, "client_secret.json")
 TOKEN = os.path.join(DATA, "token.json")
-REDIRECT = f"{PUBLIC_URL}/oauth/callback"
 
 os.makedirs(DATA, exist_ok=True)
-if PUBLIC_URL.startswith("http://"):
-    os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"   # allowed by Google for localhost only
+os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"   # Google itself enforces https (except localhost)
 os.environ["OAUTHLIB_RELAX_TOKEN_SCOPE"] = "1"
 
 app = FastAPI(title="immich2gphotos")
@@ -33,15 +33,29 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 # ----------------------------------------------------------------------------- auth
+def hash_pw(pw, salt=None):
+    salt = salt or secrets.token_hex(16)
+    h = hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(salt), 200_000).hex()
+    return f"{salt}${h}"
+
+
+def check_pw(pw, stored):
+    try:
+        return secrets.compare_digest(hash_pw(pw, stored.split("$", 1)[0]), stored)
+    except Exception:
+        return False
+
+
 @app.middleware("http")
 async def basic_auth(request: Request, call_next):
-    if APP_PASSWORD and request.url.path not in ("/oauth/callback", "/healthz"):
+    stored = None if ENV_PASSWORD else load_config().get("password_hash")
+    if (ENV_PASSWORD or stored) and request.url.path not in ("/oauth/callback", "/healthz"):
         hdr = request.headers.get("authorization", "")
         ok = False
         if hdr.startswith("Basic "):
             try:
                 _, pw = base64.b64decode(hdr[6:]).decode().split(":", 1)
-                ok = secrets.compare_digest(pw, APP_PASSWORD)
+                ok = secrets.compare_digest(pw, ENV_PASSWORD) if ENV_PASSWORD else check_pw(pw, stored)
             except Exception:
                 ok = False
         if not ok:
@@ -50,13 +64,23 @@ async def basic_auth(request: Request, call_next):
     return await call_next(request)
 
 
+def public_url(request: Request):
+    return (ENV_PUBLIC_URL or load_config().get("public_url") or str(request.base_url)).rstrip("/")
+
+
+def redirect_uri(request: Request):
+    return public_url(request) + "/oauth/callback"
+
+
 # ----------------------------------------------------------------------------- helpers
 def load_config():
+    cfg = {"immich_url": os.environ.get("IMMICH_URL", ""),
+           "immich_key": os.environ.get("IMMICH_API_KEY", ""), "verify_tls": True}
     if os.path.exists(CONFIG):
         with open(CONFIG) as f:
-            return json.load(f)
-    return {"immich_url": os.environ.get("IMMICH_URL", ""),
-            "immich_key": os.environ.get("IMMICH_API_KEY", ""), "verify_tls": True}
+            saved = json.load(f)
+        cfg.update({k: v for k, v in saved.items() if v not in (None, "") or k == "public_url"})
+    return cfg
 
 
 def save_config(cfg):
@@ -106,7 +130,7 @@ def index():
 
 
 @app.get("/api/state")
-def state():
+def state(request: Request):
     cfg = load_config()
     key = cfg.get("immich_key", "")
     creds = google_creds()
@@ -114,10 +138,14 @@ def state():
         "config": {"immich_url": cfg.get("immich_url", ""),
                    "immich_key_set": bool(key),
                    "immich_key_hint": ("•" * 6 + key[-4:]) if key else "",
-                   "verify_tls": cfg.get("verify_tls", True)},
+                   "verify_tls": cfg.get("verify_tls", True),
+                   "public_url": ENV_PUBLIC_URL or cfg.get("public_url", ""),
+                   "public_url_locked": bool(ENV_PUBLIC_URL),
+                   "password_set": bool(ENV_PASSWORD or cfg.get("password_hash")),
+                   "password_locked": bool(ENV_PASSWORD)},
         "google": {"connected": bool(creds and creds.refresh_token),
                    "client_secret": client_secret_type(),
-                   "redirect_uri": REDIRECT},
+                   "redirect_uri": redirect_uri(request)},
         "migration": migrator.snapshot(),
     }
 
@@ -132,6 +160,25 @@ async def set_config(request: Request):
         cfg["immich_key"] = body["immich_key"].strip()
     if "verify_tls" in body:
         cfg["verify_tls"] = bool(body["verify_tls"])
+    save_config(cfg)
+    return {"ok": True}
+
+
+@app.post("/api/settings")
+async def set_settings(request: Request):
+    body = await request.json()
+    cfg = load_config()
+    if "public_url" in body and not ENV_PUBLIC_URL:
+        url = (body["public_url"] or "").strip().rstrip("/")
+        if url and not url.startswith(("http://", "https://")):
+            raise HTTPException(400, "Public URL must start with http:// or https://")
+        cfg["public_url"] = url
+    if body.get("new_password") and not ENV_PASSWORD:
+        if len(body["new_password"]) < 8:
+            raise HTTPException(400, "Password must be at least 8 characters")
+        cfg["password_hash"] = hash_pw(body["new_password"])
+    if body.get("remove_password") and not ENV_PASSWORD:
+        cfg.pop("password_hash", None)
     save_config(cfg)
     return {"ok": True}
 
@@ -175,10 +222,10 @@ async def upload_client_secret(file: UploadFile):
 
 
 @app.get("/api/google/login")
-def google_login():
+def google_login(request: Request):
     if not os.path.exists(CLIENT_SECRET):
         raise HTTPException(400, "Upload your Google OAuth client JSON first")
-    flow = Flow.from_client_secrets_file(CLIENT_SECRET, scopes=SCOPES, redirect_uri=REDIRECT)
+    flow = Flow.from_client_secrets_file(CLIENT_SECRET, scopes=SCOPES, redirect_uri=redirect_uri(request))
     url, st = flow.authorization_url(access_type="offline", prompt="consent", include_granted_scopes="true")
     with _flock:
         _flows[st] = flow
@@ -194,7 +241,7 @@ def oauth_callback(request: Request, state: str = "", error: str = ""):
     if not flow:
         return RedirectResponse("/?google_error=session_expired")
     try:
-        flow.fetch_token(authorization_response=f"{PUBLIC_URL}{request.url.path}?{request.url.query}")
+        flow.fetch_token(authorization_response=f"{flow.redirect_uri}?{request.url.query}")
     except Exception as e:
         return RedirectResponse(f"/?google_error={str(e)[:100]}")
     save_creds(flow.credentials)

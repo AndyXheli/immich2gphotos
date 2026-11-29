@@ -1,12 +1,7 @@
 # immich2gphotos - Portainer stack
 # Portainer: Stacks -> Add stack -> Repository (compose path: portainer-stack.yml) or Web editor (paste this)
-# Set these under "Environment variables" in the stack editor:
-#
-#   PUBLIC_URL      URL you open the app at, e.g. https://gphotos.example.com
-#                   (Google OAuth redirect URI = PUBLIC_URL + /oauth/callback)
-#   APP_PASSWORD    Basic-auth password for the UI (any username)
-#   IMMICH_API_KEY  Optional - can also be entered in the UI
-#   HOST_PORT       Optional host port (default 8080)
+# No environment variables needed - open the app and configure everything in the UI
+# (public URL, password, Immich, Google). Any env var below, if set, overrides the UI.
 
 services:
   immich2gphotos:
@@ -16,11 +11,9 @@ services:
     ports:
       - "${HOST_PORT:-8080}:8080"
     environment:
-      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
-      APP_PASSWORD: ${APP_PASSWORD}
       IMMICH_URL: ${IMMICH_URL:-}
-      IMMICH_API_KEY: ${IMMICH_API_KEY:-}
-      TZ: ${TZ:-UTC}
+      # PUBLIC_URL: https://gphotos.example.com
+      # APP_PASSWORD: change-me
     volumes:
       - immich2gphotos-data:/data
     healthcheck:
