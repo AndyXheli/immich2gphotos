@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Immich → Google Photos</title>
+<style>
+  :root {
+    --bg: #0f1115; --card: #171a21; --line: #262a33; --text: #e6e8ec; --muted: #8b919c;
+    --accent: #4f8cff; --ok: #34c47c; --warn: #f0b429; --err: #ef5350; --radius: 12px;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg: #f5f6f8; --card: #fff; --line: #e3e6ea; --text: #16181d; --muted: #646b76; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  header { padding: 28px 20px 8px; max-width: 980px; margin: 0 auto; }
+  header h1 { margin: 0; font-size: 22px; font-weight: 650; letter-spacing: -.01em; }
+  header p { margin: 4px 0 0; color: var(--muted); }
+  main { max-width: 980px; margin: 0 auto; padding: 12px 20px 60px;
+         display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; }
+  .card.wide { grid-column: 1 / -1; }
+  .card h2 { margin: 0 0 12px; font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .step { width: 22px; height: 22px; border-radius: 50%; background: var(--line); color: var(--muted);
+          display: inline-grid; place-items: center; font-size: 12px; font-weight: 700; }
+  .step.done { background: var(--ok); color: #fff; }
+  label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
+  input[type=text], input[type=password], input[type=number] {
+    width: 100%; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--bg); color: var(--text); font: inherit; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+  button, .btn { appearance: none; border: 1px solid var(--line); background: var(--bg); color: var(--text);
+    padding: 8px 14px; border-radius: 8px; font: inherit; font-weight: 550; cursor: pointer; text-decoration: none; }
+  button.primary, .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: var(--err); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .check { display: flex; align-items: center; gap: 8px; margin: 6px 0; color: var(--text); font-size: 14px; }
+  .pill { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--line); color: var(--muted); }
+  .pill.ok { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+  .pill.warn { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
+  .pill.err { background: color-mix(in srgb, var(--err) 18%, transparent); color: var(--err); }
+  .muted { color: var(--muted); font-size: 12px; }
+  code { font-size: 12px; background: var(--bg); padding: 2px 6px; border-radius: 4px; word-break: break-all; }
+  .albums { max-height: 220px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin-top: 8px; }
+  .albums .check span.count { margin-left: auto; color: var(--muted); font-size: 12px; }
+  .bar { height: 10px; background: var(--line); border-radius: 99px; overflow: hidden; margin: 14px 0 8px; }
+  .bar > div { height: 100%; background: var(--accent); width: 0; transition: width .4s; }
+  .stats { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; margin-top: 12px; }
+  .stat { background: var(--bg); border-radius: 8px; padding: 10px; }
+  .stat b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
+  .stat span { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .log { background: var(--bg); border-radius: 8px; padding: 10px; height: 220px; overflow: auto;
+         font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; margin-top: 12px; }
+  .log .warn { color: var(--warn); } .log .error { color: var(--err); }
+  .current { font-size: 12px; color: var(--muted); min-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  details { margin-top: 12px; } summary { cursor: pointer; color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
+  td { padding: 6px 4px; border-top: 1px solid var(--line); vertical-align: top; }
+  #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg);
+           padding: 10px 16px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  #toast.show { opacity: 1; }
+  @media (max-width: 760px) { main { grid-template-columns: 1fr; } .stats { grid-template-columns: repeat(3, 1fr); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Immich → Google Photos</h1>
+  <p>Copy your Immich library and albums to Google Photos. Resumable at any point.</p>
+</header>
+
+<main>
+  <!-- Immich -->
+  <section class="card">
+    <h2><span class="step" id="s1">1</span> Immich</h2>
+    <label>Server URL</label>
+    <input type="text" id="immichUrl" placeholder="https://immich.example.com">
+    <label>API key <span id="keyHint" class="muted"></span></label>
+    <input type="password" id="immichKey" placeholder="Paste a new key to change">
+    <label class="check"><input type="checkbox" id="verifyTls" checked> Verify TLS certificate</label>
+    <div class="row">
+      <button class="primary" onclick="saveImmich()">Save &amp; test</button>
+      <span id="immichStatus" class="pill">Not tested</span>
+    </div>
+  </section>
+
+  <!-- Google -->
+  <section class="card">
+    <h2><span class="step" id="s2">2</span> Google Photos</h2>
+    <div id="gNoSecret">
+      <p class="muted">Upload the OAuth client JSON (type <b>Web application</b>) from Google Cloud.
+        Add this as an authorized redirect URI:</p>
+      <code id="redirectUri"></code>
+      <div class="row">
+        <input type="file" id="secretFile" accept=".json" style="display:none" onchange="uploadSecret(this)">
+        <button onclick="secretFile.click()">Upload client JSON</button>
+        <span id="secretStatus" class="pill">Missing</span>
+      </div>
+    </div>
+    <div class="row">
+      <a class="btn primary" id="gConnect" href="/api/google/login">Connect Google account</a>
+      <button class="danger" id="gDisconnect" onclick="disconnectGoogle()" style="display:none">Disconnect</button>
+      <span id="gStatus" class="pill">Not connected</span>
+    </div>
+  </section>
+
+  <!-- Options -->
+  <section class="card wide">
+    <h2><span class="step" id="s3">3</span> What to migrate</h2>
+    <label class="check"><input type="checkbox" id="optArchived"> Include archived photos</label>
+    <label class="check"><input type="checkbox" id="optAlbums" checked> Recreate albums in Google Photos</label>
+    <label class="check"><input type="checkbox" id="optAlbumsOnly"> Only migrate photos that are in albums</label>
+    <div class="row" style="margin-top:6px">
+      <button onclick="loadAlbums()">Choose albums…</button>
+      <span class="muted" id="albumSummary">All albums</span>
+      <span style="flex:1"></span>
+      <label style="margin:0">Parallel uploads</label>
+      <input type="number" id="optWorkers" value="4" min="1" max="16" style="width:70px">
+    </div>
+    <div class="albums" id="albumList" style="display:none"></div>
+  </section>
+
+  <!-- Progress -->
+  <section class="card wide">
+    <h2><span class="step" id="s4">4</span> Migration <span id="phase" class="pill">idle</span></h2>
+    <div class="row" style="margin-top:0">
+      <button class="primary" id="btnStart" onclick="start(false)">Start migration</button>
+      <button id="btnDry" onclick="start(true)">Dry run</button>
+      <button class="danger" id="btnStop" onclick="stop()" disabled>Stop</button>
+      <span style="flex:1"></span>
+      <button class="danger" id="btnReset" onclick="resetState()">Reset progress</button>
+    </div>
+    <div id="message" class="muted" style="margin-top:10px"></div>
+    <div class="bar"><div id="barFill"></div></div>
+    <div class="row" style="margin-top:0; justify-content:space-between">
+      <span id="progressText" class="muted"></span>
+      <span id="rateText" class="muted"></span>
+    </div>
+    <div class="current" id="current"></div>
+    <div class="stats">
+      <div class="stat"><b id="stScope">0</b><span>In scope</span></div>
+      <div class="stat"><b id="stDone">0</b><span>Uploaded</span></div>
+      <div class="stat"><b id="stDup">0</b><span>Duplicates</span></div>
+      <div class="stat"><b id="stSkip">0</b><span>Skipped</span></div>
+      <div class="stat"><b id="stErr">0</b><span>Errors</span></div>
+      <div class="stat"><b id="stAlb">–</b><span>Albums</span></div>
+    </div>
+    <div class="log" id="log"></div>
+    <details id="errDetails" ontoggle="if(this.open) loadErrors()">
+      <summary>Errors &amp; skipped files</summary>
+      <table id="errTable"></table>
+    </details>
+  </section>
+</main>
+<div id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let selectedAlbums = null;   // null = all
+let albumsLoaded = false;
+
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 3000); }
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.detail || r.statusText);
+  return body;
+}
+const fmtBytes = b => { const u = ['B','KB','MB','GB','TB']; let i = 0; while (b >= 1024 && i < 4) { b /= 1024; i++; } return b.toFixed(i ? 1 : 0) + ' ' + u[i]; };
+const fmtDur = s => { s = Math.round(s); const h = Math.floor(s/3600), m = Math.floor(s%3600/60); return h ? `${h}h ${m}m` : m ? `${m}m ${s%60}s` : `${s}s`; };
+
+async function saveImmich() {
+  try {
+    await api('/api/config', { method: 'POST', body: JSON.stringify({
+      immich_url: $('immichUrl').value, immich_key: $('immichKey').value, verify_tls: $('verifyTls').checked }) });
+    $('immichKey').value = '';
+    const r = await api('/api/immich/test', { method: 'POST' });
+    setPill('immichStatus', 'ok', 'Connected as ' + r.user); $('s1').classList.add('done');
+  } catch (e) { setPill('immichStatus', 'err', 'Failed'); toast(e.message); }
+}
+
+async function uploadSecret(input) {
+  const fd = new FormData(); fd.append('file', input.files[0]);
+  const r = await fetch('/api/google/client-secret', { method: 'POST', body: fd });
+  const b = await r.json(); input.value = '';
+  if (!r.ok) return toast(b.detail);
+  toast('Client JSON saved'); refresh();
+}
+
+async function disconnectGoogle() { await api('/api/google/disconnect', { method: 'POST' }); refresh(); }
+
+async function loadAlbums() {
+  const box = $('albumList');
+  if (albumsLoaded) { box.style.display = box.style.display === 'none' ? 'block' : 'none'; return; }
+  try {
+    const albums = await api('/api/immich/albums');
+    box.innerHTML = `<label class="check"><input type="checkbox" id="albAll" checked onchange="toggleAll(this)"> <b>All albums</b></label>` +
+      albums.map(a => `<label class="check"><input type="checkbox" class="alb" value="${a.id}" checked onchange="albChanged()">
+        ${a.name.replace(/</g,'&lt;')}<span class="count">${a.count}</span></label>`).join('');
+    box.style.display = 'block'; albumsLoaded = true;
+  } catch (e) { toast(e.message); }
+}
+function toggleAll(cb) { document.querySelectorAll('.alb').forEach(x => x.checked = cb.checked); albChanged(); }
+function albChanged() {
+  const all = [...document.querySelectorAll('.alb')], on = all.filter(x => x.checked);
+  $('albAll').checked = on.length === all.length;
+  selectedAlbums = on.length === all.length ? null : on.map(x => x.value);
+  $('albumSummary').textContent = selectedAlbums ? `${on.length} of ${all.length} albums` : 'All albums';
+}
+
+async function start(dry) {
+  if (!dry && !confirm('Start uploading to Google Photos?')) return;
+  try {
+    await api('/api/start', { method: 'POST', body: JSON.stringify({
+      dry_run: dry, include_archived: $('optArchived').checked, recreate_albums: $('optAlbums').checked,
+      albums_only: $('optAlbumsOnly').checked, album_ids: selectedAlbums, workers: +$('optWorkers').value }) });
+    refresh();
+  } catch (e) { toast(e.message); }
+}
+async function stop() { await api('/api/stop', { method: 'POST' }); toast('Stopping after in-flight files…'); }
+async function resetState() {
+  if (!confirm('Forget all migration progress? Re-running afterwards will upload everything again (creating duplicates in Google Photos).')) return;
+  try { await api('/api/reset', { method: 'POST' }); refresh(); } catch (e) { toast(e.message); }
+}
+
+async function loadErrors() {
+  const rows = await api('/api/errors');
+  $('errTable').innerHTML = rows.length ? rows.map(r => `<tr><td>${(r.file||r.id).replace(/</g,'&lt;')}</td><td class="muted">${(r.error||'').replace(/</g,'&lt;')}</td></tr>`).join('')
+    : '<tr><td class="muted">None</td></tr>';
+}
+
+function setPill(id, cls, text) { const p = $(id); p.className = 'pill ' + (cls || ''); p.textContent = text; }
+
+let lastLogCount = -1;
+async function refresh() {
+  let s; try { s = await api('/api/state'); } catch { return; }
+  const c = s.config, g = s.google, m = s.migration;
+
+  if (document.activeElement !== $('immichUrl')) $('immichUrl').value = c.immich_url;
+  $('keyHint').textContent = c.immich_key_hint ? `(saved ${c.immich_key_hint})` : '';
+  $('verifyTls').checked = c.verify_tls;
+  if (c.immich_url && c.immich_key_set) $('s1').classList.add('done');
+
+  $('redirectUri').textContent = g.redirect_uri;
+  setPill('secretStatus', g.client_secret === 'web' ? 'ok' : g.client_secret ? 'warn' : '',
+    g.client_secret === 'web' ? 'Web client saved' : g.client_secret ? 'Wrong type – use Web application' : 'Missing');
+  $('gNoSecret').style.display = g.connected ? 'none' : 'block';
+  $('gConnect').style.display = g.connected ? 'none' : '';
+  $('gConnect').style.pointerEvents = g.client_secret ? '' : 'none';
+  $('gConnect').style.opacity = g.client_secret ? '' : '.5';
+  $('gDisconnect').style.display = g.connected ? '' : 'none';
+  setPill('gStatus', g.connected ? 'ok' : '', g.connected ? 'Connected' : 'Not connected');
+  $('s2').classList.toggle('done', g.connected);
+  $('s3').classList.add('done');
+
+  const phaseCls = { finished: 'ok', uploading: 'ok', albums: 'ok', scanning: '', quota: 'warn', stopped: 'warn', error: 'err', 'dry-run': '' };
+  setPill('phase', phaseCls[m.phase] ?? '', m.phase);
+  $('btnStart').disabled = $('btnDry').disabled = m.running;
+  $('btnStop').disabled = !m.running;
+  $('btnReset').disabled = m.running;
+  $('message').textContent = m.message || '';
+  $('s4').classList.toggle('done', m.phase === 'finished');
+
+  const st = m.stats, done = st.done || 0, dup = st.dup || 0, skip = st.skipped || 0, err = st.error || 0;
+  const scope = m.total || 0;
+  const settled = Math.min(scope, done + dup + skip);
+  const pct = scope ? settled / scope * 100 : 0;
+  $('barFill').style.width = pct.toFixed(1) + '%';
+  $('progressText').textContent = scope ? `${settled.toLocaleString()} of ${scope.toLocaleString()} (${pct.toFixed(1)}%)` : '';
+  if (m.running && m.started && m.done_run) {
+    const el = Date.now()/1000 - m.started, rate = m.done_run / el, left = (m.queued - m.done_run - m.errors_run) / rate;
+    $('rateText').textContent = `${fmtBytes(m.bytes)} sent · ${(rate*60).toFixed(1)}/min · ~${fmtDur(left)} left`;
+  } else $('rateText').textContent = m.bytes ? `${fmtBytes(m.bytes)} sent this run` : '';
+  $('current').textContent = m.current.length ? 'Uploading: ' + m.current.join(', ') : '';
+  $('stScope').textContent = scope.toLocaleString(); $('stDone').textContent = done.toLocaleString();
+  $('stDup').textContent = dup.toLocaleString(); $('stSkip').textContent = skip.toLocaleString();
+  $('stErr').textContent = err.toLocaleString();
+  $('stAlb').textContent = m.albums_total ? `${m.albums_done}/${m.albums_total}` : '–';
+
+  if (m.logs.length !== lastLogCount || m.running) {
+    const log = $('log'), atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 30;
+    log.innerHTML = m.logs.map(l => `<div class="${l.level}">${new Date(l.t*1000).toLocaleTimeString()}  ${l.msg.replace(/</g,'&lt;')}</div>`).join('');
+    if (atBottom) log.scrollTop = log.scrollHeight;
+    lastLogCount = m.logs.length;
+  }
+}
+
+const qs = new URLSearchParams(location.search);
+if (qs.get('google') === 'connected') toast('Google Photos connected');
+if (qs.get('google_error')) toast('Google sign-in failed: ' + qs.get('google_error'));
+if (qs.toString()) history.replaceState(null, '', '/');
+refresh(); setInterval(refresh, 2000);
+</script>
+</body>
+</html>

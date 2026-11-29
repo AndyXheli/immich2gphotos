@@ -1,0 +1,27 @@
+services:
+  immich2gphotos:
+    image: ghcr.io/andyxheli/immich2gphotos:latest
+    container_name: immich2gphotos
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - immich2gphotos-data:/data
+    environment:
+      # Must match the address you open in the browser (and the Google OAuth redirect URI).
+      # Google allows http:// only for localhost - otherwise use an https domain via your reverse proxy.
+      PUBLIC_URL: "http://localhost:8080"
+      # Strongly recommended (basic auth; any username)
+      APP_PASSWORD: ""
+      # Optional - can also be set in the UI
+      # IMMICH_URL: "http://immich_server:2283"
+      # IMMICH_API_KEY: ""
+    # To reach Immich by container name, join Immich's network:
+    # networks: [immich_default]
+
+volumes:
+  immich2gphotos-data:
+
+# networks:
+#   immich_default:
+#     external: true
