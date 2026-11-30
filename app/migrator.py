@@ -335,9 +335,21 @@ class Migrator:
         self.set(total=len(assets))
         self.log(f"{len(assets)} assets in scope")
 
-        self._migrate_assets(immich, gp, assets, dry)
-        if recreate_albums and not self.stop_event.is_set():
-            self._migrate_albums(gp, albums, dry)
+        interrupted = None
+        try:
+            self._migrate_assets(immich, gp, assets, dry)
+        except (Stopped, QuotaExhausted) as e:
+            interrupted = e
+        if recreate_albums and not (dry and interrupted):
+            if interrupted:
+                self.log("Adding photos uploaded so far to their albums...")
+            try:
+                self._migrate_albums(gp, albums, dry, honor_stop=not interrupted)
+            except (QuotaExhausted, Stopped):
+                if not interrupted:
+                    raise
+        if interrupted:
+            raise interrupted
 
     def _migrate_assets(self, immich, gp, assets, dry):
         todo, later_dups, queued_sums = [], [], set()
@@ -472,10 +484,10 @@ class Migrator:
 
     _opt_workers = 4
 
-    def _migrate_albums(self, gp, albums, dry):
+    def _migrate_albums(self, gp, albums, dry, honor_stop=True):
         self.set(phase="albums", albums_total=len(albums), albums_done=0)
         for al in albums:
-            if self.stop_event.is_set():
+            if honor_stop and self.stop_event.is_set():
                 raise Stopped()
             title = al.get("albumName") or "Untitled"
             row = self.state.q("SELECT gp_id FROM albums WHERE immich_id=?", al["id"])
@@ -484,11 +496,6 @@ class Migrator:
                 self.log(f"Would create album '{title}'" if not gp_album else f"Album '{title}' exists")
                 self.inc("albums_done")
                 continue
-            if not gp_album:
-                gp_album = gp.create_album(title)
-                self.state.q("INSERT OR REPLACE INTO albums(immich_id, title, gp_id) VALUES(?,?,?)",
-                             al["id"], title, gp_album)
-                self.log(f"Created album '{title}'")
             rows = self.state.q("""SELECT ai.immich_asset_id, a.gp_id FROM album_items ai
                                    JOIN assets a ON a.immich_id = ai.immich_asset_id
                                    WHERE ai.album_immich_id=? AND ai.added=0 AND a.gp_id IS NOT NULL""",
@@ -498,12 +505,19 @@ class Migrator:
                 if gid not in seen:
                     seen.add(gid)
                     ids.append((iid, gid))
+            if not ids:                      # nothing uploaded for this album yet - don't create it empty
+                self.inc("albums_done")
+                continue
+            if not gp_album:
+                gp_album = gp.create_album(title)
+                self.state.q("INSERT OR REPLACE INTO albums(immich_id, title, gp_id) VALUES(?,?,?)",
+                             al["id"], title, gp_album)
+                self.log(f"Created album '{title}'")
             for i in range(0, len(ids), BATCH):
                 chunk = ids[i:i + BATCH]
                 gp.add_to_album(gp_album, [g for _, g in chunk])
                 for iid, _ in chunk:
                     self.state.q("UPDATE album_items SET added=1 WHERE album_immich_id=? AND immich_asset_id=?",
                                  al["id"], iid)
-            if ids:
-                self.log(f"Album '{title}': added {len(ids)} items")
+            self.log(f"Album '{title}': added {len(ids)} items")
             self.inc("albums_done")
