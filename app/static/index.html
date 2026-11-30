@@ -15,34 +15,63 @@
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text);
          font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-  header { padding: 28px 20px 8px; max-width: 980px; margin: 0 auto; }
+  .wrap { max-width: 1020px; margin: 0 auto; padding: 0 20px; }
+  header { padding: 26px 0 6px; display: flex; align-items: flex-end; gap: 16px; }
   header h1 { margin: 0; font-size: 22px; font-weight: 650; letter-spacing: -.01em; }
-  header p { margin: 4px 0 0; color: var(--muted); }
-  main { max-width: 980px; margin: 0 auto; padding: 12px 20px 60px;
-         display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  header p { margin: 2px 0 0; color: var(--muted); }
+  header .spacer { flex: 1; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding-bottom: 60px; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; }
   .card.wide { grid-column: 1 / -1; }
   .card h2 { margin: 0 0 12px; font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
   .step { width: 22px; height: 22px; border-radius: 50%; background: var(--line); color: var(--muted);
-          display: inline-grid; place-items: center; font-size: 12px; font-weight: 700; }
+          display: inline-grid; place-items: center; font-size: 12px; font-weight: 700; flex: none; }
   .step.done { background: var(--ok); color: #fff; }
   label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
   input[type=text], input[type=password], input[type=number] {
     width: 100%; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--line);
     background: var(--bg); color: var(--text); font: inherit; }
+  input:disabled { opacity: .6; }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
   button, .btn { appearance: none; border: 1px solid var(--line); background: var(--bg); color: var(--text);
-    padding: 8px 14px; border-radius: 8px; font: inherit; font-weight: 550; cursor: pointer; text-decoration: none; }
+    padding: 8px 14px; border-radius: 8px; font: inherit; font-weight: 550; cursor: pointer; text-decoration: none; display: inline-block; }
   button.primary, .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   button.danger { color: var(--err); }
-  button:disabled { opacity: .5; cursor: not-allowed; }
+  button.ghost { border-color: transparent; background: transparent; }
+  button:disabled, .btn.disabled { opacity: .5; cursor: not-allowed; pointer-events: none; }
   .check { display: flex; align-items: center; gap: 8px; margin: 6px 0; color: var(--text); font-size: 14px; }
-  .pill { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--line); color: var(--muted); }
+  .pill { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--line); color: var(--muted); white-space: nowrap; }
   .pill.ok { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
   .pill.warn { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
   .pill.err { background: color-mix(in srgb, var(--err) 18%, transparent); color: var(--err); }
   .muted { color: var(--muted); font-size: 12px; }
   code { font-size: 12px; background: var(--bg); padding: 2px 6px; border-radius: 4px; word-break: break-all; }
+
+  /* settings */
+  details.settings { margin: 12px 0 16px; }
+  details.settings > summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 8px;
+    color: var(--muted); font-weight: 550; padding: 6px 0; }
+  details.settings > summary::before { content: "▸"; transition: transform .15s; }
+  details.settings[open] > summary::before { transform: rotate(90deg); }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 8px; }
+
+  /* job tabs */
+  .tabs { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 4px 0 16px; }
+  .tab { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line);
+         background: var(--card); cursor: pointer; min-width: 150px; text-align: left; }
+  .tab.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .tab .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line); flex: none; }
+  .tab .dot.run { background: var(--accent); animation: pulse 1.2s infinite; }
+  .tab .dot.ok { background: var(--ok); } .tab .dot.warn { background: var(--warn); } .tab .dot.err { background: var(--err); }
+  .tab .t { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
+  .tab .t b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 180px; }
+  .tab .t span { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 180px; }
+  @keyframes pulse { 50% { opacity: .35; } }
+
+  .jobhead { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .jobhead input { font-size: 18px; font-weight: 650; background: transparent; border: 1px solid transparent; padding: 4px 8px; margin-left: -8px; max-width: 420px; width: auto; field-sizing: content; min-width: 120px; }
+  .jobhead input:hover, .jobhead input:focus { border-color: var(--line); background: var(--card); }
+
   .albums { max-height: 220px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin-top: 8px; }
   .albums .check span.count { margin-left: auto; color: var(--muted); font-size: 12px; }
   .bar { height: 10px; background: var(--line); border-radius: 99px; overflow: hidden; margin: 14px 0 8px; }
@@ -55,170 +84,212 @@
          font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; margin-top: 12px; }
   .log .warn { color: var(--warn); } .log .error { color: var(--err); }
   .current { font-size: 12px; color: var(--muted); min-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  details { margin-top: 12px; } summary { cursor: pointer; color: var(--muted); }
+  details.errs { margin-top: 12px; } details.errs summary { cursor: pointer; color: var(--muted); }
   table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
   td { padding: 6px 4px; border-top: 1px solid var(--line); vertical-align: top; }
+  .empty { text-align: center; padding: 50px 20px; }
+  .empty h2 { justify-content: center; font-size: 18px; }
+
+  dialog { border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); color: var(--text); padding: 20px; width: min(420px, 92vw); }
+  dialog::backdrop { background: rgb(0 0 0 / .5); }
+  select { width: 100%; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; }
+
   #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg);
-           padding: 10px 16px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+           padding: 10px 16px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 10; }
   #toast.show { opacity: 1; }
-  @media (max-width: 760px) { main { grid-template-columns: 1fr; } .stats { grid-template-columns: repeat(3, 1fr); } }
+  @media (max-width: 760px) { .grid, .two { grid-template-columns: 1fr; } .stats { grid-template-columns: repeat(3, 1fr); } }
 </style>
 </head>
 <body>
-<header>
-  <h1>Immich → Google Photos</h1>
-  <p>Copy your Immich library and albums to Google Photos. Resumable at any point.</p>
-</header>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Immich → Google Photos</h1>
+      <p>Each migration has its own Immich account, Google account, options and progress.</p>
+    </div>
+  </header>
 
-<main>
-  <!-- Access -->
-  <section class="card wide">
-    <h2><span class="step" id="s0">0</span> App access <span id="pwStatus" class="pill">–</span></h2>
-    <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 16px">
+  <!-- Global settings -->
+  <details class="settings card" id="settingsBox">
+    <summary>Settings <span id="settingsPill" class="pill">–</span></summary>
+    <div class="two">
       <div>
+        <h2 style="margin-top:8px">App access</h2>
         <label>Public URL (address you open this app at)</label>
         <input type="text" id="publicUrl" placeholder="Auto-detect from browser">
         <div class="muted" id="publicUrlHint" style="margin-top:4px"></div>
+        <label>App password <span class="muted">(min 8 chars · any username)</span></label>
+        <input type="password" id="newPassword" placeholder="Set a password" autocomplete="new-password">
+        <div class="muted" id="pwHint" style="margin-top:4px"></div>
+        <div class="row">
+          <button class="primary" onclick="saveSettings()">Save</button>
+          <button class="danger" id="btnRemovePw" onclick="removePassword()" style="display:none">Remove password</button>
+          <span id="pwStatus" class="pill">–</span>
+        </div>
       </div>
       <div>
-        <label>App password <span class="muted">(min 8 chars · browser asks for it, any username)</span></label>
-        <input type="password" id="newPassword" placeholder="Set a new password" autocomplete="new-password">
-        <div class="muted" id="pwHint" style="margin-top:4px"></div>
+        <h2 style="margin-top:8px">Google OAuth client</h2>
+        <p class="muted" style="margin:0 0 6px">One client is shared by all migrations – each migration signs in to its own Google account.
+          Create a <b>Web application</b> client and add this authorized redirect URI:</p>
+        <code id="redirectUri"></code>
+        <div class="row">
+          <input type="file" id="secretFile" accept=".json" style="display:none" onchange="uploadSecret(this)">
+          <button onclick="secretFile.click()">Upload client JSON</button>
+          <span id="secretStatus" class="pill">Missing</span>
+        </div>
       </div>
     </div>
-    <div class="row">
-      <button class="primary" onclick="saveSettings()">Save</button>
-      <button class="danger" id="btnRemovePw" onclick="removePassword()" style="display:none">Remove password</button>
-    </div>
-  </section>
+  </details>
 
-  <!-- Immich -->
-  <section class="card">
-    <h2><span class="step" id="s1">1</span> Immich</h2>
-    <label>Server URL</label>
-    <input type="text" id="immichUrl" placeholder="https://immich.example.com">
-    <label>API key <span id="keyHint" class="muted"></span></label>
-    <input type="password" id="immichKey" placeholder="Paste a new key to change">
-    <label class="check"><input type="checkbox" id="verifyTls" checked> Verify TLS certificate</label>
-    <div class="row">
-      <button class="primary" onclick="saveImmich()">Save &amp; test</button>
-      <span id="immichStatus" class="pill">Not tested</span>
-    </div>
-  </section>
+  <!-- Job tabs -->
+  <div class="tabs" id="tabs"></div>
 
-  <!-- Google -->
-  <section class="card">
-    <h2><span class="step" id="s2">2</span> Google Photos</h2>
-    <div id="gNoSecret">
-      <p class="muted">Upload the OAuth client JSON (type <b>Web application</b>) from Google Cloud.
-        Add this as an authorized redirect URI:</p>
-      <code id="redirectUri"></code>
-      <div class="row">
-        <input type="file" id="secretFile" accept=".json" style="display:none" onchange="uploadSecret(this)">
-        <button onclick="secretFile.click()">Upload client JSON</button>
-        <span id="secretStatus" class="pill">Missing</span>
-      </div>
-    </div>
-    <div id="gPaste" style="display:none; margin-top:12px">
-      <p class="muted" style="margin:0 0 6px">
-        You're on a plain-http IP address, which Google won't send the sign-in back to. Instead:
-        <b>1.</b> Click Connect (opens a new tab) and sign in.
-        <b>2.</b> The tab ends on a "can't reach localhost" page – that's expected. Copy the <b>whole address bar</b>.
-        <b>3.</b> Paste it here.</p>
-      <div class="row" style="margin-top:6px">
-        <input type="text" id="pasteUrl" placeholder="http://localhost:8080/oauth/callback?state=…&code=…" style="flex:1">
-        <button class="primary" onclick="completeGoogle()">Finish</button>
-      </div>
-    </div>
-    <div class="row">
-      <a class="btn primary" id="gConnect" href="/api/google/login">Connect Google account</a>
-      <button class="danger" id="gDisconnect" onclick="disconnectGoogle()" style="display:none">Disconnect</button>
-      <span id="gStatus" class="pill">Not connected</span>
-    </div>
-  </section>
+  <!-- Empty state -->
+  <div class="card empty" id="emptyState" style="display:none">
+    <h2>No migrations yet</h2>
+    <p class="muted">Create one per Immich user, Google account, or set of albums.</p>
+    <button class="primary" onclick="openNewJob()">+ New migration</button>
+  </div>
 
-  <!-- Options -->
-  <section class="card wide">
-    <h2><span class="step" id="s3">3</span> What to migrate</h2>
-    <label class="check"><input type="checkbox" id="optArchived"> Include archived photos</label>
-    <label class="check"><input type="checkbox" id="optAlbums" checked> Recreate albums in Google Photos</label>
-    <label class="check"><input type="checkbox" id="optAlbumsOnly"> Only migrate photos that are in albums</label>
-    <div class="row" style="margin-top:6px">
-      <button onclick="loadAlbums()">Choose albums…</button>
-      <span class="muted" id="albumSummary">All albums</span>
+  <!-- Job panel -->
+  <div id="jobPanel" style="display:none">
+    <div class="jobhead">
+      <input type="text" id="jobName" onchange="renameJob()" title="Click to rename">
+      <span id="phase" class="pill">idle</span>
       <span style="flex:1"></span>
-      <label style="margin:0">Parallel uploads</label>
-      <input type="number" id="optWorkers" value="4" min="1" max="16" style="width:70px">
+      <button class="danger ghost" id="btnDelete" onclick="deleteJob()">Delete migration</button>
     </div>
-    <div class="albums" id="albumList" style="display:none"></div>
-  </section>
+    <div class="grid">
+      <!-- Immich -->
+      <section class="card">
+        <h2><span class="step" id="s1">1</span> Immich source</h2>
+        <label>Server URL</label>
+        <input type="text" id="immichUrl" placeholder="https://immich.example.com">
+        <label>API key <span id="keyHint" class="muted"></span></label>
+        <input type="password" id="immichKey" placeholder="Paste a key (one per Immich user)">
+        <label class="check"><input type="checkbox" id="verifyTls" checked> Verify TLS certificate</label>
+        <div class="row">
+          <button class="primary" onclick="saveImmich()">Save &amp; test</button>
+          <span id="immichStatus" class="pill">Not tested</span>
+        </div>
+      </section>
 
-  <!-- Progress -->
-  <section class="card wide">
-    <h2><span class="step" id="s4">4</span> Migration <span id="phase" class="pill">idle</span></h2>
-    <div class="row" style="margin-top:0">
-      <button class="primary" id="btnStart" onclick="start(false)">Start migration</button>
-      <button id="btnDry" onclick="start(true)">Dry run</button>
-      <button class="danger" id="btnStop" onclick="stop()" disabled>Stop</button>
-      <span style="flex:1"></span>
-      <button class="danger" id="btnReset" onclick="resetState()">Reset progress</button>
+      <!-- Google -->
+      <section class="card">
+        <h2><span class="step" id="s2">2</span> Google Photos destination</h2>
+        <div id="gNeedsClient" class="muted" style="display:none">Upload the Google OAuth client JSON in <a href="#" onclick="settingsBox.open=true;return false">Settings</a> first.</div>
+        <div id="gAccount" style="display:none">
+          <div class="muted">Uploading to</div>
+          <div style="font-size:16px; font-weight:600" id="gEmail"></div>
+        </div>
+        <div id="gPaste" style="display:none; margin-top:12px">
+          <p class="muted" style="margin:0 0 6px">
+            On a plain-http IP address Google can't send you back here. <b>1.</b> Click Connect (new tab) and sign in.
+            <b>2.</b> Copy the whole address bar from the "can't reach localhost" page. <b>3.</b> Paste it here.</p>
+          <div class="row" style="margin-top:6px">
+            <input type="text" id="pasteUrl" placeholder="http://localhost:8080/oauth/callback?state=…&code=…" style="flex:1">
+            <button class="primary" onclick="completeGoogle()">Finish</button>
+          </div>
+        </div>
+        <div class="row">
+          <a class="btn primary" id="gConnect" href="#">Connect Google account</a>
+          <button class="danger" id="gDisconnect" onclick="disconnectGoogle()" style="display:none">Disconnect</button>
+          <span id="gStatus" class="pill">Not connected</span>
+        </div>
+      </section>
+
+      <!-- Options -->
+      <section class="card wide">
+        <h2><span class="step" id="s3">3</span> What to migrate</h2>
+        <label class="check"><input type="checkbox" id="optArchived"> Include archived photos</label>
+        <label class="check"><input type="checkbox" id="optAlbums" checked> Recreate albums in Google Photos</label>
+        <label class="check"><input type="checkbox" id="optAlbumsOnly"> Only migrate photos that are in albums</label>
+        <div class="row" style="margin-top:6px">
+          <button onclick="toggleAlbums()">Choose albums…</button>
+          <span class="muted" id="albumSummary">All albums</span>
+          <span style="flex:1"></span>
+          <label style="margin:0">Parallel uploads</label>
+          <input type="number" id="optWorkers" value="4" min="1" max="16" style="width:70px">
+        </div>
+        <div class="albums" id="albumList" style="display:none"></div>
+      </section>
+
+      <!-- Progress -->
+      <section class="card wide">
+        <h2><span class="step" id="s4">4</span> Run</h2>
+        <div class="row" style="margin-top:0">
+          <button class="primary" id="btnStart" onclick="start(false)">Start migration</button>
+          <button id="btnDry" onclick="start(true)">Dry run</button>
+          <button class="danger" id="btnStop" onclick="stop()" disabled>Stop</button>
+          <span style="flex:1"></span>
+          <button class="danger" id="btnReset" onclick="resetState()">Reset progress</button>
+        </div>
+        <div id="message" class="muted" style="margin-top:10px"></div>
+        <div class="bar"><div id="barFill"></div></div>
+        <div class="row" style="margin-top:0; justify-content:space-between">
+          <span id="progressText" class="muted"></span>
+          <span id="rateText" class="muted"></span>
+        </div>
+        <div class="current" id="current"></div>
+        <div class="stats">
+          <div class="stat"><b id="stScope">0</b><span>In scope</span></div>
+          <div class="stat"><b id="stDone">0</b><span>Uploaded</span></div>
+          <div class="stat"><b id="stDup">0</b><span>Duplicates</span></div>
+          <div class="stat"><b id="stSkip">0</b><span>Skipped</span></div>
+          <div class="stat"><b id="stErr">0</b><span>Errors</span></div>
+          <div class="stat"><b id="stAlb">–</b><span>Albums</span></div>
+        </div>
+        <div class="log" id="log"></div>
+        <details class="errs" id="errDetails" ontoggle="if(this.open) loadErrors()">
+          <summary>Errors &amp; skipped files</summary>
+          <table id="errTable"></table>
+        </details>
+      </section>
     </div>
-    <div id="message" class="muted" style="margin-top:10px"></div>
-    <div class="bar"><div id="barFill"></div></div>
-    <div class="row" style="margin-top:0; justify-content:space-between">
-      <span id="progressText" class="muted"></span>
-      <span id="rateText" class="muted"></span>
-    </div>
-    <div class="current" id="current"></div>
-    <div class="stats">
-      <div class="stat"><b id="stScope">0</b><span>In scope</span></div>
-      <div class="stat"><b id="stDone">0</b><span>Uploaded</span></div>
-      <div class="stat"><b id="stDup">0</b><span>Duplicates</span></div>
-      <div class="stat"><b id="stSkip">0</b><span>Skipped</span></div>
-      <div class="stat"><b id="stErr">0</b><span>Errors</span></div>
-      <div class="stat"><b id="stAlb">–</b><span>Albums</span></div>
-    </div>
-    <div class="log" id="log"></div>
-    <details id="errDetails" ontoggle="if(this.open) loadErrors()">
-      <summary>Errors &amp; skipped files</summary>
-      <table id="errTable"></table>
-    </details>
-  </section>
-</main>
+  </div>
+</div>
+
+<!-- New migration dialog -->
+<dialog id="newJobDlg">
+  <h2 style="margin:0 0 6px; font-size:16px">New migration</h2>
+  <label>Name</label>
+  <input type="text" id="newJobName" placeholder="e.g. Andy → personal Google">
+  <label>Immich connection</label>
+  <select id="newJobCopy"></select>
+  <div class="row" style="justify-content:flex-end">
+    <button onclick="newJobDlg.close()">Cancel</button>
+    <button class="primary" onclick="createJob()">Create</button>
+  </div>
+</dialog>
 <div id="toast"></div>
 
 <script>
 const $ = id => document.getElementById(id);
-let selectedAlbums = null;   // null = all
-let albumsLoaded = false;
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let G = null;             // global state
+let current = null;       // selected job id
+let jobAlbums = {};       // jobId -> {loaded, selected:null|[ids]}
+let formJob = null;       // job whose values are in the form
 
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show');
-  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 3000); }
-
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 3200); }
 async function api(path, opts = {}) {
   const r = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts });
   const body = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(body.detail || r.statusText);
   return body;
 }
+const J = p => `/api/jobs/${current}${p}`;
 const fmtBytes = b => { const u = ['B','KB','MB','GB','TB']; let i = 0; while (b >= 1024 && i < 4) { b /= 1024; i++; } return b.toFixed(i ? 1 : 0) + ' ' + u[i]; };
 const fmtDur = s => { s = Math.round(s); const h = Math.floor(s/3600), m = Math.floor(s%3600/60); return h ? `${h}h ${m}m` : m ? `${m}m ${s%60}s` : `${s}s`; };
+function setPill(id, cls, text) { const p = $(id); p.className = 'pill ' + (cls || ''); p.textContent = text; }
+const phaseCls = { finished: 'ok', uploading: 'ok', albums: 'ok', scanning: '', quota: 'warn', stopped: 'warn', error: 'err', 'dry-run': '' };
 
-async function saveImmich() {
-  try {
-    await api('/api/config', { method: 'POST', body: JSON.stringify({
-      immich_url: $('immichUrl').value, immich_key: $('immichKey').value, verify_tls: $('verifyTls').checked }) });
-    $('immichKey').value = '';
-    const r = await api('/api/immich/test', { method: 'POST' });
-    setPill('immichStatus', 'ok', 'Connected as ' + r.user); $('s1').classList.add('done');
-  } catch (e) { setPill('immichStatus', 'err', 'Failed'); toast(e.message); }
-}
-
+/* ---------------- settings ---------------- */
 async function saveSettings() {
   const pw = $('newPassword').value;
   try {
-    await api('/api/settings', { method: 'POST', body: JSON.stringify({
-      public_url: $('publicUrl').value, new_password: pw || undefined }) });
+    await api('/api/settings', { method: 'POST', body: JSON.stringify({ public_url: $('publicUrl').value, new_password: pw || undefined }) });
     $('newPassword').value = '';
     toast(pw ? 'Saved – your browser will now ask for the password' : 'Saved');
     if (pw) setTimeout(() => location.reload(), 1200); else refresh();
@@ -226,10 +297,8 @@ async function saveSettings() {
 }
 async function removePassword() {
   if (!confirm('Remove the app password? Anyone who can reach this URL could use it.')) return;
-  try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ remove_password: true }) }); refresh(); }
-  catch (e) { toast(e.message); }
+  try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ remove_password: true }) }); refresh(); } catch (e) { toast(e.message); }
 }
-
 async function uploadSecret(input) {
   const fd = new FormData(); fd.append('file', input.files[0]);
   const r = await fetch('/api/google/client-secret', { method: 'POST', body: fd });
@@ -238,104 +307,175 @@ async function uploadSecret(input) {
   toast('Client JSON saved'); refresh();
 }
 
+/* ---------------- jobs ---------------- */
+function openNewJob() {
+  const sel = $('newJobCopy');
+  sel.innerHTML = '<option value="">Enter new Immich details</option>' +
+    G.jobs.filter(j => j.immich_url).map(j => `<option value="${j.id}">Reuse from “${esc(j.name)}”</option>`).join('');
+  $('newJobName').value = '';
+  $('newJobDlg').showModal(); $('newJobName').focus();
+}
+async function createJob() {
+  try {
+    const r = await api('/api/jobs', { method: 'POST', body: JSON.stringify({ name: $('newJobName').value, copy_from: $('newJobCopy').value || null }) });
+    $('newJobDlg').close(); select(r.id); await refresh();
+  } catch (e) { toast(e.message); }
+}
+function select(id) {
+  current = id; localStorage.setItem('i2g_job', id); formJob = null;
+  $('albumList').style.display = 'none'; $('immichStatus').className = 'pill'; $('immichStatus').textContent = 'Not tested';
+  $('errDetails').open = false; lastLog = '';
+  renderTabs(); refreshJob();
+}
+async function renameJob() {
+  try { await api(J('/config'), { method: 'POST', body: JSON.stringify({ name: $('jobName').value }) }); refresh(); } catch (e) { toast(e.message); }
+}
+async function deleteJob() {
+  const j = G.jobs.find(x => x.id === current);
+  if (!confirm(`Delete “${j.name}”? This forgets its settings, Google sign-in and progress. Photos already in Google Photos stay there.`)) return;
+  try { await api(`/api/jobs/${current}`, { method: 'DELETE' }); current = null; localStorage.removeItem('i2g_job'); refresh(); } catch (e) { toast(e.message); }
+}
+function renderTabs() {
+  if (!G) return;
+  $('tabs').innerHTML = G.jobs.map(j => {
+    const dot = j.running ? 'run' : j.phase === 'finished' ? 'ok' : ['quota','stopped'].includes(j.phase) ? 'warn' : j.phase === 'error' ? 'err' : '';
+    const pct = j.total ? ` · ${Math.min(100, j.done / j.total * 100).toFixed(0)}%` : '';
+    const sub = (j.google_email || (j.google_connected ? 'Google connected' : 'No Google account')) + pct;
+    return `<button class="tab ${j.id === current ? 'active' : ''}" onclick="select('${j.id}')">
+      <span class="dot ${dot}"></span><span class="t"><b>${esc(j.name)}</b><span>${esc(sub)}</span></span></button>`;
+  }).join('') + (G.jobs.length ? `<button onclick="openNewJob()">+ New migration</button>` : '');
+}
+
+/* ---------------- per-job actions ---------------- */
+async function saveImmich() {
+  try {
+    await api(J('/config'), { method: 'POST', body: JSON.stringify({ immich_url: $('immichUrl').value, immich_key: $('immichKey').value, verify_tls: $('verifyTls').checked }) });
+    $('immichKey').value = '';
+    const r = await api(J('/immich/test'), { method: 'POST' });
+    setPill('immichStatus', 'ok', 'Connected as ' + r.user);
+    delete jobAlbums[current]; $('albumList').style.display = 'none'; refresh();
+  } catch (e) { setPill('immichStatus', 'err', 'Failed'); toast(e.message); }
+}
 async function completeGoogle() {
   try {
     await api('/api/google/complete', { method: 'POST', body: JSON.stringify({ url: $('pasteUrl').value }) });
     $('pasteUrl').value = ''; toast('Google Photos connected'); refresh();
   } catch (e) { toast(e.message); }
 }
+async function disconnectGoogle() {
+  if (!confirm('Disconnect this Google account from this migration?')) return;
+  await api(J('/google/disconnect'), { method: 'POST' }); refresh();
+}
 
-async function disconnectGoogle() { await api('/api/google/disconnect', { method: 'POST' }); refresh(); }
-
-async function loadAlbums() {
-  const box = $('albumList');
-  if (albumsLoaded) { box.style.display = box.style.display === 'none' ? 'block' : 'none'; return; }
+async function toggleAlbums() {
+  const box = $('albumList'), st = jobAlbums[current] ||= { loaded: false, selected: null };
+  if (st.loaded && box.dataset.job === current) { box.style.display = box.style.display === 'none' ? 'block' : 'none'; return; }
   try {
-    const albums = await api('/api/immich/albums');
-    box.innerHTML = `<label class="check"><input type="checkbox" id="albAll" checked onchange="toggleAll(this)"> <b>All albums</b></label>` +
-      albums.map(a => `<label class="check"><input type="checkbox" class="alb" value="${a.id}" checked onchange="albChanged()">
-        ${a.name.replace(/</g,'&lt;')}<span class="count">${a.count}</span></label>`).join('');
-    box.style.display = 'block'; albumsLoaded = true;
+    const albums = await api(J('/immich/albums'));
+    const sel = st.selected ? new Set(st.selected) : null;
+    box.innerHTML = `<label class="check"><input type="checkbox" id="albAll" onchange="toggleAll(this)"> <b>All albums</b></label>` +
+      albums.map(a => `<label class="check"><input type="checkbox" class="alb" value="${a.id}" ${!sel || sel.has(a.id) ? 'checked' : ''} onchange="albChanged()">
+        ${esc(a.name)}<span class="count">${a.count}</span></label>`).join('');
+    box.dataset.job = current; box.style.display = 'block'; st.loaded = true; albChanged();
   } catch (e) { toast(e.message); }
 }
 function toggleAll(cb) { document.querySelectorAll('.alb').forEach(x => x.checked = cb.checked); albChanged(); }
 function albChanged() {
   const all = [...document.querySelectorAll('.alb')], on = all.filter(x => x.checked);
   $('albAll').checked = on.length === all.length;
-  selectedAlbums = on.length === all.length ? null : on.map(x => x.value);
-  $('albumSummary').textContent = selectedAlbums ? `${on.length} of ${all.length} albums` : 'All albums';
+  jobAlbums[current].selected = on.length === all.length ? null : on.map(x => x.value);
+  $('albumSummary').textContent = jobAlbums[current].selected ? `${on.length} of ${all.length} albums` : 'All albums';
 }
 
 async function start(dry) {
-  if (!dry && !confirm('Start uploading to Google Photos?')) return;
+  const j = G.jobs.find(x => x.id === current);
+  if (!dry && !confirm(`Start uploading “${j.name}” to ${j.google_email || 'Google Photos'}?`)) return;
+  const others = G.jobs.filter(x => x.running && x.id !== current);
+  if (!dry && others.length && !confirm(`${others.length} other migration(s) are running. They share the same Google daily quota. Start anyway?`)) return;
   try {
-    await api('/api/start', { method: 'POST', body: JSON.stringify({
+    await api(J('/start'), { method: 'POST', body: JSON.stringify({
       dry_run: dry, include_archived: $('optArchived').checked, recreate_albums: $('optAlbums').checked,
-      albums_only: $('optAlbumsOnly').checked, album_ids: selectedAlbums, workers: +$('optWorkers').value }) });
+      albums_only: $('optAlbumsOnly').checked, album_ids: jobAlbums[current]?.selected ?? null, workers: +$('optWorkers').value }) });
     refresh();
   } catch (e) { toast(e.message); }
 }
-async function stop() { await api('/api/stop', { method: 'POST' }); toast('Stopping after in-flight files…'); }
+async function stop() { await api(J('/stop'), { method: 'POST' }); toast('Stopping after in-flight files…'); }
 async function resetState() {
-  if (!confirm('Forget all migration progress? Re-running afterwards will upload everything again (creating duplicates in Google Photos).')) return;
-  try { await api('/api/reset', { method: 'POST' }); refresh(); } catch (e) { toast(e.message); }
+  if (!confirm('Forget this migration\'s progress? Running it again will re-upload everything (duplicates in Google Photos).')) return;
+  try { await api(J('/reset'), { method: 'POST' }); refresh(); } catch (e) { toast(e.message); }
 }
-
 async function loadErrors() {
-  const rows = await api('/api/errors');
-  $('errTable').innerHTML = rows.length ? rows.map(r => `<tr><td>${(r.file||r.id).replace(/</g,'&lt;')}</td><td class="muted">${(r.error||'').replace(/</g,'&lt;')}</td></tr>`).join('')
+  const rows = await api(J('/errors'));
+  $('errTable').innerHTML = rows.length ? rows.map(r => `<tr><td>${esc(r.file || r.id)}</td><td class="muted">${esc(r.error)}</td></tr>`).join('')
     : '<tr><td class="muted">None</td></tr>';
 }
 
-function setPill(id, cls, text) { const p = $(id); p.className = 'pill ' + (cls || ''); p.textContent = text; }
-
-let lastLogCount = -1;
-async function refresh() {
-  let s; try { s = await api('/api/state'); } catch { return; }
-  const c = s.config, g = s.google, m = s.migration;
-
-  if (document.activeElement !== $('publicUrl')) $('publicUrl').value = c.public_url;
-  $('publicUrl').disabled = c.public_url_locked;
-  $('publicUrlHint').textContent = c.public_url_locked ? 'Set by PUBLIC_URL environment variable'
-    : c.public_url ? '' : 'Auto-detected: ' + g.redirect_uri.replace(/\/oauth\/callback$/, '');
-  $('newPassword').disabled = c.password_locked;
-  $('newPassword').placeholder = c.password_set ? 'Enter a new password to change it' : 'Set a password';
-  $('pwHint').textContent = c.password_locked ? 'Set by APP_PASSWORD environment variable' : '';
-  $('btnRemovePw').style.display = c.password_set && !c.password_locked ? '' : 'none';
-  setPill('pwStatus', c.password_set ? 'ok' : 'warn', c.password_set ? 'Password protected' : 'No password – anyone with the URL can use it');
-  $('s0').classList.toggle('done', c.password_set);
-
-  if (document.activeElement !== $('immichUrl')) $('immichUrl').value = c.immich_url;
-  $('keyHint').textContent = c.immich_key_hint ? `(saved ${c.immich_key_hint})` : '';
-  $('verifyTls').checked = c.verify_tls;
-  if (c.immich_url && c.immich_key_set) $('s1').classList.add('done');
-
+/* ---------------- rendering ---------------- */
+function renderGlobal() {
+  const s = G.settings, g = G.google;
+  if (document.activeElement !== $('publicUrl')) $('publicUrl').value = s.public_url;
+  $('publicUrl').disabled = s.public_url_locked;
+  $('publicUrlHint').textContent = s.public_url_locked ? 'Set by PUBLIC_URL environment variable'
+    : s.public_url ? '' : 'Auto-detected: ' + g.app_url;
+  $('newPassword').disabled = s.password_locked;
+  $('newPassword').placeholder = s.password_set ? 'Enter a new password to change it' : 'Set a password';
+  $('pwHint').textContent = s.password_locked ? 'Set by APP_PASSWORD environment variable' : '';
+  $('btnRemovePw').style.display = s.password_set && !s.password_locked ? '' : 'none';
+  setPill('pwStatus', s.password_set ? 'ok' : 'warn', s.password_set ? 'Password protected' : 'No password');
   $('redirectUri').textContent = g.redirect_uri;
   setPill('secretStatus', g.client_secret === 'web' ? 'ok' : g.client_secret ? 'warn' : '',
     g.client_secret === 'web' ? 'Web client saved' : g.client_secret ? 'Wrong type – use Web application' : 'Missing');
-  $('gNoSecret').style.display = g.connected ? 'none' : 'block';
-  $('gConnect').style.display = g.connected ? 'none' : '';
+  const ready = s.password_set && g.client_secret;
+  setPill('settingsPill', ready ? 'ok' : 'warn', ready ? 'Ready' : !g.client_secret ? 'Google client needed' : 'No password');
+  if (!ready && !$('settingsBox').dataset.touched) { $('settingsBox').open = true; }
+
+  if (current && !G.jobs.some(j => j.id === current)) current = null;
+  if (!current && G.jobs.length) { const saved = localStorage.getItem('i2g_job'); current = G.jobs.some(j => j.id === saved) ? saved : G.jobs[0].id; formJob = null; }
+  $('emptyState').style.display = G.jobs.length ? 'none' : 'block';
+  $('jobPanel').style.display = current ? 'block' : 'none';
+  renderTabs();
+}
+
+let lastLog = '';
+function renderJob(j) {
+  const g = G.google, m = j.migration;
+  if (formJob !== j.id) {   // load form values once per job selection
+    $('immichUrl').value = j.immich_url; $('verifyTls').checked = j.verify_tls; $('immichKey').value = '';
+    const o = j.options || {};
+    $('optArchived').checked = !!o.include_archived;
+    $('optAlbums').checked = o.recreate_albums !== false;
+    $('optAlbumsOnly').checked = !!o.albums_only;
+    $('optWorkers').value = o.workers || 4;
+    jobAlbums[j.id] ||= { loaded: false, selected: o.album_ids || null };
+    $('albumSummary').textContent = jobAlbums[j.id].selected ? `${jobAlbums[j.id].selected.length} selected albums` : 'All albums';
+    formJob = j.id;
+  }
+  if (document.activeElement !== $('jobName')) $('jobName').value = j.name;
+  $('keyHint').textContent = j.immich_key_hint ? `(saved ${j.immich_key_hint})` : '';
+  $('s1').classList.toggle('done', !!(j.immich_url && j.immich_key_set));
+
+  $('gNeedsClient').style.display = g.client_secret ? 'none' : 'block';
+  $('gAccount').style.display = j.google_connected ? 'block' : 'none';
+  $('gEmail').textContent = j.google_email || 'Google account connected';
+  $('gConnect').href = `/api/jobs/${j.id}/google/login`;
+  $('gConnect').style.display = j.google_connected ? 'none' : '';
+  $('gConnect').classList.toggle('disabled', !g.client_secret);
   $('gConnect').target = g.mode === 'paste' ? '_blank' : '';
-  $('gPaste').style.display = !g.connected && g.mode === 'paste' ? 'block' : 'none';
-  $('gConnect').style.pointerEvents = g.client_secret ? '' : 'none';
-  $('gConnect').style.opacity = g.client_secret ? '' : '.5';
-  $('gDisconnect').style.display = g.connected ? '' : 'none';
-  setPill('gStatus', g.connected ? 'ok' : '', g.connected ? 'Connected' : 'Not connected');
-  $('s2').classList.toggle('done', g.connected);
+  $('gPaste').style.display = !j.google_connected && g.mode === 'paste' && g.client_secret ? 'block' : 'none';
+  $('gDisconnect').style.display = j.google_connected ? '' : 'none';
+  setPill('gStatus', j.google_connected ? 'ok' : '', j.google_connected ? 'Connected' : 'Not connected');
+  $('s2').classList.toggle('done', j.google_connected);
   $('s3').classList.add('done');
 
-  const phaseCls = { finished: 'ok', uploading: 'ok', albums: 'ok', scanning: '', quota: 'warn', stopped: 'warn', error: 'err', 'dry-run': '' };
   setPill('phase', phaseCls[m.phase] ?? '', m.phase);
   $('btnStart').disabled = $('btnDry').disabled = m.running;
   $('btnStop').disabled = !m.running;
-  $('btnReset').disabled = m.running;
+  $('btnReset').disabled = $('btnDelete').disabled = m.running;
   $('message').textContent = m.message || '';
   $('s4').classList.toggle('done', m.phase === 'finished');
 
   const st = m.stats, done = st.done || 0, dup = st.dup || 0, skip = st.skipped || 0, err = st.error || 0;
-  const scope = m.total || 0;
-  const settled = Math.min(scope, done + dup + skip);
-  const pct = scope ? settled / scope * 100 : 0;
+  const scope = m.total || 0, settled = Math.min(scope, done + dup + skip), pct = scope ? settled / scope * 100 : 0;
   $('barFill').style.width = pct.toFixed(1) + '%';
   $('progressText').textContent = scope ? `${settled.toLocaleString()} of ${scope.toLocaleString()} (${pct.toFixed(1)}%)` : '';
   if (m.running && m.started && m.done_run) {
@@ -348,15 +488,30 @@ async function refresh() {
   $('stErr').textContent = err.toLocaleString();
   $('stAlb').textContent = m.albums_total ? `${m.albums_done}/${m.albums_total}` : '–';
 
-  if (m.logs.length !== lastLogCount || m.running) {
+  const key = j.id + ':' + m.logs.length + ':' + (m.logs.at(-1)?.t || '');
+  if (key !== lastLog) {
     const log = $('log'), atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 30;
-    log.innerHTML = m.logs.map(l => `<div class="${l.level}">${new Date(l.t*1000).toLocaleTimeString()}  ${l.msg.replace(/</g,'&lt;')}</div>`).join('');
+    log.innerHTML = m.logs.map(l => `<div class="${l.level}">${new Date(l.t*1000).toLocaleTimeString()}  ${esc(l.msg)}</div>`).join('');
     if (atBottom) log.scrollTop = log.scrollHeight;
-    lastLogCount = m.logs.length;
+    lastLog = key;
   }
 }
 
+async function refreshJob() {
+  if (!current) return;
+  const id = current;
+  try { const j = await api(`/api/jobs/${id}`); if (id === current) renderJob(j); } catch {}
+}
+async function refresh() {
+  try { G = await api('/api/state'); } catch { return; }
+  renderGlobal();
+  await refreshJob();
+}
+
+$('settingsBox').addEventListener('toggle', () => $('settingsBox').dataset.touched = '1');
+$('newJobName').addEventListener('keydown', e => { if (e.key === 'Enter') createJob(); });
 const qs = new URLSearchParams(location.search);
+if (qs.get('job')) localStorage.setItem('i2g_job', qs.get('job'));
 if (qs.get('google') === 'connected') toast('Google Photos connected');
 if (qs.get('google_error')) toast('Google sign-in failed: ' + qs.get('google_error'));
 if (qs.toString()) history.replaceState(null, '', '/');

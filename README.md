@@ -23,7 +23,9 @@ docker compose pull && docker compose up -d
 ```
 To build locally instead, use `docker compose -f docker-compose.build.yml up -d --build`.
 
-Open the app, then:
+Open the app. Each migration is its own tab with its own Immich account, Google account, album choices and progress. Use **+ New migration** for another Immich user, another Google account, or a different set of albums. Shared settings (password, public URL, Google OAuth client) are under **Settings**.
+
+For each migration:
 0. **App access**: set a password. If the app is behind a proxy, also set the public URL. It's auto-detected otherwise.
 1. **Immich**: enter the server URL and an API key (Account Settings → API Keys). Click **Save & test**.
 2. **Google Photos**: upload the client JSON, then click **Connect Google account**.
@@ -33,7 +35,8 @@ Open the app, then:
 You can close the browser and the migration keeps running. Stop it at any time; **Start** resumes where it left off. If it hits Google's daily quota, the status changes to `quota`. Press Start again the next day.
 
 ## Notes
-- All state lives in `./data`: progress DB, config, OAuth token, and client secret. These files are created with `600` permissions.
+- All state lives in `/data`: shared settings and OAuth client at the top level, and each migration in `jobs/<id>/` (config, Google token, progress DB). These files are created with `600` permissions. Data from the single-migration version is moved automatically into "Migration 1".
+- Migrations can run at the same time, but they share the Google project's daily quota.
 - Set a password in **App access** (or with `APP_PASSWORD`). The app holds your Immich key and Google token.
 - Uploads are stored at original quality and count against your Google storage.
 - Live Photos: only the still image is uploaded. Trashed, hidden, and locked assets are skipped. Duplicates (same checksum) are uploaded once.

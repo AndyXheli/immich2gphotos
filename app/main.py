@@ -1,11 +1,14 @@
-"""immich2gphotos web app - FastAPI backend."""
+"""immich2gphotos web app - FastAPI backend (multiple migration jobs)."""
 
 import base64
 import hashlib
 import json
 import os
 import secrets
+import shutil
 import threading
+import uuid
+from urllib.parse import parse_qs, urlparse
 
 from fastapi import FastAPI, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
@@ -15,21 +18,165 @@ from google_auth_oauthlib.flow import Flow
 from migrator import SCOPES, GPhotos, Immich, Migrator
 
 DATA = os.environ.get("DATA_DIR", "/data")
-# Both optional - everything can be configured in the UI. Env vars override the UI if set.
+# Optional env overrides - everything can be configured in the UI.
 ENV_PUBLIC_URL = os.environ.get("PUBLIC_URL", "").rstrip("/")
 ENV_PASSWORD = os.environ.get("APP_PASSWORD", "")
-CONFIG = os.path.join(DATA, "config.json")
-CLIENT_SECRET = os.path.join(DATA, "client_secret.json")
-TOKEN = os.path.join(DATA, "token.json")
+ENV_IMMICH_URL = os.environ.get("IMMICH_URL", "").rstrip("/")
+ENV_IMMICH_KEY = os.environ.get("IMMICH_API_KEY", "")
 
-os.makedirs(DATA, exist_ok=True)
+SETTINGS = os.path.join(DATA, "settings.json")
+CLIENT_SECRET = os.path.join(DATA, "client_secret.json")
+JOBS_DIR = os.path.join(DATA, "jobs")
+LOOPBACK_REDIRECT = "http://localhost:8080/oauth/callback"
+OAUTH_SCOPES = SCOPES + ["openid", "https://www.googleapis.com/auth/userinfo.email"]
+
+os.makedirs(JOBS_DIR, exist_ok=True)
 os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"   # Google itself enforces https (except localhost)
 os.environ["OAUTHLIB_RELAX_TOKEN_SCOPE"] = "1"
 
 app = FastAPI(title="immich2gphotos")
-migrator = Migrator(DATA)
-_flows, _flock = {}, threading.Lock()
 HERE = os.path.dirname(os.path.abspath(__file__))
+_flows, _flock = {}, threading.Lock()
+
+
+# ----------------------------------------------------------------------------- json helpers
+def read_json(path, default):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        return default
+
+
+def write_json(path, obj):
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(obj, f, indent=2)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
+def load_settings():
+    return read_json(SETTINGS, {})
+
+
+def save_settings(s):
+    write_json(SETTINGS, s)
+
+
+# ----------------------------------------------------------------------------- jobs
+class Job:
+    def __init__(self, jid):
+        self.id = jid
+        self.dir = os.path.join(JOBS_DIR, jid)
+        os.makedirs(self.dir, exist_ok=True)
+        self.cfg_path = os.path.join(self.dir, "config.json")
+        self.token_path = os.path.join(self.dir, "token.json")
+        self.migrator = Migrator(self.dir)
+
+    @property
+    def cfg(self):
+        return read_json(self.cfg_path, {})
+
+    def save(self, cfg):
+        write_json(self.cfg_path, cfg)
+
+    def update(self, **kw):
+        c = self.cfg
+        c.update(kw)
+        self.save(c)
+
+    def creds(self):
+        if not os.path.exists(self.token_path):
+            return None
+        try:
+            return Credentials.from_authorized_user_file(self.token_path, OAUTH_SCOPES)
+        except Exception:
+            return None
+
+    def save_creds(self, creds):
+        with open(self.token_path, "w") as f:
+            f.write(creds.to_json())
+        os.chmod(self.token_path, 0o600)
+
+    def immich(self):
+        c = self.cfg
+        if not c.get("immich_url") or not c.get("immich_key"):
+            raise HTTPException(400, "Immich URL and API key are not set for this migration")
+        return Immich(c["immich_url"], c["immich_key"], verify=c.get("verify_tls", True))
+
+    def summary(self):
+        c, m = self.cfg, self.migrator.snapshot()
+        creds = self.creds()
+        st = m["stats"]
+        return {"id": self.id, "name": c.get("name", "Migration"), "created": c.get("created", 0),
+                "immich_url": c.get("immich_url", ""), "google_email": c.get("google_email", ""),
+                "google_connected": bool(creds and creds.refresh_token),
+                "phase": m["phase"], "running": m["running"], "total": m["total"],
+                "done": st.get("done", 0) + st.get("dup", 0) + st.get("skipped", 0),
+                "errors": st.get("error", 0)}
+
+
+JOBS = {}
+_jobs_lock = threading.Lock()
+
+
+def new_job(name, **cfg):
+    import time
+    jid = uuid.uuid4().hex[:8]
+    job = Job(jid)
+    base = {"name": name, "created": time.time(), "immich_url": ENV_IMMICH_URL,
+            "immich_key": ENV_IMMICH_KEY, "verify_tls": True}
+    base.update({k: v for k, v in cfg.items() if v is not None})
+    job.save(base)
+    with _jobs_lock:
+        JOBS[jid] = job
+    return job
+
+
+def get_job(jid) -> Job:
+    job = JOBS.get(jid)
+    if not job:
+        raise HTTPException(404, "Migration not found")
+    return job
+
+
+def upgrade_legacy_layout():
+    """v1 kept one migration at /data/{config.json,token.json,state.db}. Move it into a job."""
+    old_cfg, old_tok, old_db = (os.path.join(DATA, n) for n in ("config.json", "token.json", "state.db"))
+    if not any(os.path.exists(p) for p in (old_cfg, old_tok, old_db)):
+        return
+    cfg = read_json(old_cfg, {})
+    s = load_settings()
+    for k in ("public_url", "password_hash"):
+        if cfg.get(k) and not s.get(k):
+            s[k] = cfg[k]
+    save_settings(s)
+    import time
+    jid = uuid.uuid4().hex[:8]
+    jdir = os.path.join(JOBS_DIR, jid)
+    os.makedirs(jdir, exist_ok=True)
+    write_json(os.path.join(jdir, "config.json"), {
+        "name": "Migration 1", "created": time.time(),
+        "immich_url": cfg.get("immich_url") or ENV_IMMICH_URL,
+        "immich_key": cfg.get("immich_key") or ENV_IMMICH_KEY,
+        "verify_tls": cfg.get("verify_tls", True)})
+    if os.path.exists(old_tok):
+        shutil.move(old_tok, os.path.join(jdir, "token.json"))
+    if os.path.exists(old_db):
+        shutil.move(old_db, os.path.join(jdir, "state.db"))
+    if os.path.exists(old_cfg):
+        os.remove(old_cfg)
+
+
+def load_jobs():
+    upgrade_legacy_layout()
+    for jid in sorted(os.listdir(JOBS_DIR)):
+        if os.path.isdir(os.path.join(JOBS_DIR, jid)):
+            JOBS[jid] = Job(jid)
+
+
+load_jobs()
 
 
 # ----------------------------------------------------------------------------- auth
@@ -48,7 +195,7 @@ def check_pw(pw, stored):
 
 @app.middleware("http")
 async def basic_auth(request: Request, call_next):
-    stored = None if ENV_PASSWORD else load_config().get("password_hash")
+    stored = None if ENV_PASSWORD else load_settings().get("password_hash")
     if (ENV_PASSWORD or stored) and request.url.path not in ("/oauth/callback", "/healthz"):
         hdr = request.headers.get("authorization", "")
         ok = False
@@ -64,79 +211,45 @@ async def basic_auth(request: Request, call_next):
     return await call_next(request)
 
 
+# ----------------------------------------------------------------------------- oauth helpers
 def public_url(request: Request):
-    return (ENV_PUBLIC_URL or load_config().get("public_url") or str(request.base_url)).rstrip("/")
-
-
-LOOPBACK_REDIRECT = "http://localhost:8080/oauth/callback"
+    return (ENV_PUBLIC_URL or load_settings().get("public_url") or str(request.base_url)).rstrip("/")
 
 
 def oauth_mode(request: Request):
-    """'direct' when Google can redirect back to us; 'paste' for plain-http IP/LAN access,
-    which Google rejects - then we use the localhost loopback URI and the user pastes it back."""
-    from urllib.parse import urlparse
     u = urlparse(public_url(request))
-    if u.scheme == "https" or u.hostname in ("localhost", "127.0.0.1"):
-        return "direct"
-    return "paste"
+    return "direct" if u.scheme == "https" or u.hostname in ("localhost", "127.0.0.1") else "paste"
 
 
 def redirect_uri(request: Request):
-    if oauth_mode(request) == "paste":
-        return LOOPBACK_REDIRECT
-    return public_url(request) + "/oauth/callback"
-
-
-# ----------------------------------------------------------------------------- helpers
-def load_config():
-    cfg = {"immich_url": os.environ.get("IMMICH_URL", ""),
-           "immich_key": os.environ.get("IMMICH_API_KEY", ""), "verify_tls": True}
-    if os.path.exists(CONFIG):
-        with open(CONFIG) as f:
-            saved = json.load(f)
-        cfg.update({k: v for k, v in saved.items() if v not in (None, "") or k == "public_url"})
-    return cfg
-
-
-def save_config(cfg):
-    with open(CONFIG, "w") as f:
-        json.dump(cfg, f)
-    os.chmod(CONFIG, 0o600)
-
-
-def immich_client():
-    cfg = load_config()
-    if not cfg.get("immich_url") or not cfg.get("immich_key"):
-        raise HTTPException(400, "Immich URL and API key are not set")
-    return Immich(cfg["immich_url"], cfg["immich_key"], verify=cfg.get("verify_tls", True))
-
-
-def save_creds(creds):
-    with open(TOKEN, "w") as f:
-        f.write(creds.to_json())
-    os.chmod(TOKEN, 0o600)
-
-
-def google_creds():
-    if not os.path.exists(TOKEN):
-        return None
-    try:
-        return Credentials.from_authorized_user_file(TOKEN, SCOPES)
-    except Exception:
-        return None
+    return LOOPBACK_REDIRECT if oauth_mode(request) == "paste" else public_url(request) + "/oauth/callback"
 
 
 def client_secret_type():
-    if not os.path.exists(CLIENT_SECRET):
-        return None
-    with open(CLIENT_SECRET) as f:
-        return next(iter(json.load(f)), None)   # "web" or "installed"
+    data = read_json(CLIENT_SECRET, None)
+    return next(iter(data), None) if data else None
 
 
-# ----------------------------------------------------------------------------- routes
+def email_from_creds(creds):
+    try:
+        payload = creds.id_token.split(".")[1]
+        payload += "=" * (-len(payload) % 4)
+        return json.loads(base64.urlsafe_b64decode(payload)).get("email", "")
+    except Exception:
+        return ""
+
+
+def finish_oauth(jid, flow, query):
+    flow.fetch_token(authorization_response=f"{flow.redirect_uri}?{query}")
+    job = get_job(jid)
+    job.save_creds(flow.credentials)
+    job.update(google_email=email_from_creds(flow.credentials))
+
+
+# ----------------------------------------------------------------------------- global routes
 @app.get("/healthz")
 def healthz():
-    return {"ok": True, "running": migrator.running}
+    return {"ok": True, "running": sum(j.migrator.running for j in JOBS.values())}
 
 
 @app.get("/")
@@ -146,81 +259,35 @@ def index():
 
 @app.get("/api/state")
 def state(request: Request):
-    cfg = load_config()
-    key = cfg.get("immich_key", "")
-    creds = google_creds()
+    s = load_settings()
     return {
-        "config": {"immich_url": cfg.get("immich_url", ""),
-                   "immich_key_set": bool(key),
-                   "immich_key_hint": ("•" * 6 + key[-4:]) if key else "",
-                   "verify_tls": cfg.get("verify_tls", True),
-                   "public_url": ENV_PUBLIC_URL or cfg.get("public_url", ""),
-                   "public_url_locked": bool(ENV_PUBLIC_URL),
-                   "password_set": bool(ENV_PASSWORD or cfg.get("password_hash")),
-                   "password_locked": bool(ENV_PASSWORD)},
-        "google": {"connected": bool(creds and creds.refresh_token),
-                   "client_secret": client_secret_type(),
-                   "redirect_uri": redirect_uri(request),
-                   "mode": oauth_mode(request),
-                   "app_url": public_url(request)},
-        "migration": migrator.snapshot(),
+        "settings": {"public_url": ENV_PUBLIC_URL or s.get("public_url", ""),
+                     "public_url_locked": bool(ENV_PUBLIC_URL),
+                     "password_set": bool(ENV_PASSWORD or s.get("password_hash")),
+                     "password_locked": bool(ENV_PASSWORD)},
+        "google": {"client_secret": client_secret_type(), "redirect_uri": redirect_uri(request),
+                   "mode": oauth_mode(request), "app_url": public_url(request)},
+        "jobs": sorted((j.summary() for j in JOBS.values()), key=lambda x: x["created"]),
     }
-
-
-@app.post("/api/config")
-async def set_config(request: Request):
-    body = await request.json()
-    cfg = load_config()
-    if "immich_url" in body:
-        cfg["immich_url"] = body["immich_url"].strip().rstrip("/")
-    if body.get("immich_key"):
-        cfg["immich_key"] = body["immich_key"].strip()
-    if "verify_tls" in body:
-        cfg["verify_tls"] = bool(body["verify_tls"])
-    save_config(cfg)
-    return {"ok": True}
 
 
 @app.post("/api/settings")
 async def set_settings(request: Request):
     body = await request.json()
-    cfg = load_config()
+    s = load_settings()
     if "public_url" in body and not ENV_PUBLIC_URL:
         url = (body["public_url"] or "").strip().rstrip("/")
         if url and not url.startswith(("http://", "https://")):
             raise HTTPException(400, "Public URL must start with http:// or https://")
-        cfg["public_url"] = url
+        s["public_url"] = url
     if body.get("new_password") and not ENV_PASSWORD:
         if len(body["new_password"]) < 8:
             raise HTTPException(400, "Password must be at least 8 characters")
-        cfg["password_hash"] = hash_pw(body["new_password"])
+        s["password_hash"] = hash_pw(body["new_password"])
     if body.get("remove_password") and not ENV_PASSWORD:
-        cfg.pop("password_hash", None)
-    save_config(cfg)
+        s.pop("password_hash", None)
+    save_settings(s)
     return {"ok": True}
-
-
-@app.post("/api/immich/test")
-def immich_test():
-    try:
-        me = immich_client().me()
-        return {"ok": True, "user": me.get("name") or me.get("email")}
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(400, f"Immich connection failed: {e}")
-
-
-@app.get("/api/immich/albums")
-def immich_albums():
-    try:
-        albums = immich_client().albums()
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(400, str(e))
-    return sorted(({"id": a["id"], "name": a.get("albumName") or "Untitled",
-                    "count": a.get("assetCount", 0)} for a in albums), key=lambda a: a["name"].lower())
 
 
 @app.post("/api/google/client-secret")
@@ -238,97 +305,185 @@ async def upload_client_secret(file: UploadFile):
     return {"ok": True, "type": kind}
 
 
-@app.get("/api/google/login")
-def google_login(request: Request):
-    if not os.path.exists(CLIENT_SECRET):
-        raise HTTPException(400, "Upload your Google OAuth client JSON first")
-    flow = Flow.from_client_secrets_file(CLIENT_SECRET, scopes=SCOPES, redirect_uri=redirect_uri(request))
-    url, st = flow.authorization_url(access_type="offline", prompt="consent", include_granted_scopes="true")
-    with _flock:
-        _flows[st] = flow
-    return RedirectResponse(url)
-
-
 @app.get("/oauth/callback")
 def oauth_callback(request: Request, state: str = "", error: str = ""):
-    if error:
-        return RedirectResponse(f"/?google_error={error}")
     with _flock:
-        flow = _flows.pop(state, None)
-    if not flow:
+        entry = _flows.pop(state, None)
+    jq = f"job={entry[0]}&" if entry else ""
+    if error:
+        return RedirectResponse(f"/?{jq}google_error={error}")
+    if not entry:
         return RedirectResponse("/?google_error=session_expired")
     try:
-        flow.fetch_token(authorization_response=f"{flow.redirect_uri}?{request.url.query}")
+        finish_oauth(entry[0], entry[1], request.url.query)
     except Exception as e:
-        return RedirectResponse(f"/?google_error={str(e)[:100]}")
-    save_creds(flow.credentials)
-    return RedirectResponse("/?google=connected")
+        return RedirectResponse(f"/?{jq}google_error={str(e)[:100]}")
+    return RedirectResponse(f"/?{jq}google=connected")
 
 
 @app.post("/api/google/complete")
 async def google_complete(request: Request):
-    """Paste mode: user pastes the http://localhost:8080/oauth/callback?... URL from their address bar."""
-    from urllib.parse import parse_qs, urlparse
-    pasted = ((await request.json()).get("url") or "").strip()
-    query = urlparse(pasted).query
+    """Paste mode: the user pastes the http://localhost:8080/oauth/callback?... URL."""
+    query = urlparse(((await request.json()).get("url") or "").strip()).query
     params = parse_qs(query)
     if "error" in params:
         raise HTTPException(400, f"Google returned: {params['error'][0]}")
     if "code" not in params or "state" not in params:
         raise HTTPException(400, "That doesn't look like the callback URL - copy the whole address bar")
     with _flock:
-        flow = _flows.pop(params["state"][0], None)
-    if not flow:
+        entry = _flows.pop(params["state"][0], None)
+    if not entry:
         raise HTTPException(400, "Sign-in session expired or already used - click Connect again")
     try:
-        flow.fetch_token(authorization_response=f"{flow.redirect_uri}?{query}")
+        finish_oauth(entry[0], entry[1], query)
     except Exception as e:
         raise HTTPException(400, f"Token exchange failed: {e}")
-    save_creds(flow.credentials)
+    return {"ok": True, "job": entry[0]}
+
+
+# ----------------------------------------------------------------------------- job routes
+@app.post("/api/jobs")
+async def create_job(request: Request):
+    body = await request.json()
+    name = (body.get("name") or "").strip() or f"Migration {len(JOBS) + 1}"
+    src = JOBS.get(body.get("copy_from") or "")
+    extra = {}
+    if src:   # reuse Immich connection from another migration
+        c = src.cfg
+        extra = {k: c.get(k) for k in ("immich_url", "immich_key", "verify_tls")}
+    return {"id": new_job(name[:80], **extra).id}
+
+
+@app.get("/api/jobs/{jid}")
+def job_state(jid: str):
+    job = get_job(jid)
+    c = job.cfg
+    key = c.get("immich_key", "")
+    creds = job.creds()
+    return {"id": jid, "name": c.get("name", ""),
+            "immich_url": c.get("immich_url", ""), "immich_key_set": bool(key),
+            "immich_key_hint": ("•" * 6 + key[-4:]) if key else "",
+            "verify_tls": c.get("verify_tls", True),
+            "google_connected": bool(creds and creds.refresh_token),
+            "google_email": c.get("google_email", ""),
+            "options": c.get("options", {}),
+            "migration": job.migrator.snapshot()}
+
+
+@app.post("/api/jobs/{jid}/config")
+async def job_config(jid: str, request: Request):
+    job, body = get_job(jid), await request.json()
+    c = job.cfg
+    if "name" in body and body["name"].strip():
+        c["name"] = body["name"].strip()[:80]
+    if "immich_url" in body:
+        c["immich_url"] = body["immich_url"].strip().rstrip("/")
+    if body.get("immich_key"):
+        c["immich_key"] = body["immich_key"].strip()
+    if "verify_tls" in body:
+        c["verify_tls"] = bool(body["verify_tls"])
+    job.save(c)
     return {"ok": True}
 
 
-@app.post("/api/google/disconnect")
-def google_disconnect():
-    if os.path.exists(TOKEN):
-        os.remove(TOKEN)
+@app.delete("/api/jobs/{jid}")
+def delete_job(jid: str):
+    job = get_job(jid)
+    if job.migrator.running:
+        raise HTTPException(409, "Stop this migration first")
+    with _jobs_lock:
+        JOBS.pop(jid, None)
+    try:
+        job.migrator.state.db.close()
+    except Exception:
+        pass
+    shutil.rmtree(job.dir, ignore_errors=True)
     return {"ok": True}
 
 
-@app.post("/api/start")
-async def start(request: Request):
-    opts = await request.json()
-    immich = immich_client()
+@app.post("/api/jobs/{jid}/immich/test")
+def immich_test(jid: str):
+    try:
+        me = get_job(jid).immich().me()
+        return {"ok": True, "user": me.get("name") or me.get("email")}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(400, f"Immich connection failed: {e}")
+
+
+@app.get("/api/jobs/{jid}/immich/albums")
+def immich_albums(jid: str):
+    try:
+        albums = get_job(jid).immich().albums()
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(400, str(e))
+    return sorted(({"id": a["id"], "name": a.get("albumName") or "Untitled",
+                    "count": a.get("assetCount", 0)} for a in albums), key=lambda a: a["name"].lower())
+
+
+@app.get("/api/jobs/{jid}/google/login")
+def google_login(jid: str, request: Request):
+    get_job(jid)
+    if not os.path.exists(CLIENT_SECRET):
+        raise HTTPException(400, "Upload your Google OAuth client JSON in Settings first")
+    flow = Flow.from_client_secrets_file(CLIENT_SECRET, scopes=OAUTH_SCOPES, redirect_uri=redirect_uri(request))
+    # select_account so each migration can use a different Google account
+    url, st = flow.authorization_url(access_type="offline", prompt="consent select_account",
+                                     include_granted_scopes="true")
+    with _flock:
+        _flows[st] = (jid, flow)
+    return RedirectResponse(url)
+
+
+@app.post("/api/jobs/{jid}/google/disconnect")
+def google_disconnect(jid: str):
+    job = get_job(jid)
+    if os.path.exists(job.token_path):
+        os.remove(job.token_path)
+    job.update(google_email="")
+    return {"ok": True}
+
+
+@app.post("/api/jobs/{jid}/start")
+async def start(jid: str, request: Request):
+    job, opts = get_job(jid), await request.json()
+    immich = job.immich()
     gp = None
     if not opts.get("dry_run"):
-        creds = google_creds()
+        creds = job.creds()
         if not creds:
-            raise HTTPException(400, "Connect Google Photos first")
-        gp = GPhotos(creds, on_refresh=save_creds)
-    migrator._opt_workers = int(opts.get("workers") or 4)
+            raise HTTPException(400, "Connect a Google account to this migration first")
+        gp = GPhotos(creds, on_refresh=job.save_creds)
+    job.update(options={k: opts.get(k) for k in
+                        ("include_archived", "recreate_albums", "albums_only", "album_ids", "workers")})
+    job.migrator._opt_workers = int(opts.get("workers") or 4)
     try:
-        migrator.start(immich, gp, opts)
+        job.migrator.start(immich, gp, opts)
     except RuntimeError as e:
         raise HTTPException(409, str(e))
     return {"ok": True}
 
 
-@app.post("/api/stop")
-def stop():
-    migrator.stop()
+@app.post("/api/jobs/{jid}/stop")
+def stop(jid: str):
+    get_job(jid).migrator.stop()
     return {"ok": True}
 
 
-@app.get("/api/errors")
-def errors():
-    return migrator.state.errors()
+@app.get("/api/jobs/{jid}/errors")
+def errors(jid: str):
+    return get_job(jid).migrator.state.errors()
 
 
-@app.post("/api/reset")
-def reset():
-    if migrator.running:
+@app.post("/api/jobs/{jid}/reset")
+def reset(jid: str):
+    m = get_job(jid).migrator
+    if m.running:
         raise HTTPException(409, "Stop the migration first")
-    migrator.state.reset()
-    migrator.logs.clear()
-    migrator._reset_status("idle")
+    m.state.reset()
+    m.logs.clear()
+    m._reset_status("idle")
     return {"ok": True}
