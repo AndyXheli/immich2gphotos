@@ -27,6 +27,20 @@ class Stopped(Exception):
     pass
 
 
+class GoogleAuthError(Exception):
+    """Google rejected the request for every file (API disabled, revoked sign-in...). Stop the run."""
+
+
+def google_auth_message(status, text):
+    t = text.lower()
+    if "not activated" in t or "service_disabled" in t or "has not been used" in t or "is disabled" in t:
+        return ("Photos Library API is not enabled in the Google Cloud project that owns your OAuth client. "
+                "Enable it (APIs & Services -> Library), wait a few minutes, then press Start again.")
+    if status == 401:
+        return "Google rejected the sign-in. Disconnect and reconnect the Google account for this migration."
+    return f"Google denied access ({status}). Check the OAuth client and the account's permissions. Details: {text[:200]}"
+
+
 # ----------------------------------------------------------------------------- state DB
 class State:
     def __init__(self, path):
@@ -168,6 +182,8 @@ class GPhotos:
                 if attempt >= 3:
                     raise QuotaExhausted(r.text[:300])
             elif r.status_code < 500:
+                if r.status_code in (401, 403):
+                    raise GoogleAuthError(google_auth_message(r.status_code, r.text))
                 if r.status_code >= 400:
                     raise RuntimeError(f"Google {r.status_code}: {r.text[:300]}")
                 return r
@@ -267,6 +283,9 @@ class Migrator:
             self.log("Google daily quota reached.", "warn")
         except Stopped:
             self.set(phase="stopped", message="Stopped. Start again to resume.")
+        except GoogleAuthError as e:
+            self.set(phase="error", message=str(e))
+            self.log(f"Stopped: {e}", "error")
         except Exception as e:  # noqa
             self.set(phase="error", message=str(e)[:500])
             self.log(f"Fatal: {e}", "error")
@@ -388,7 +407,7 @@ class Migrator:
                 if os.path.exists(path):
                     os.remove(path)
 
-        quota_hit = False
+        quota_hit, auth_err = False, None
         workers = max(1, min(int(self._opt_workers), 16))
         with ThreadPoolExecutor(max_workers=workers) as ex:
             # feed the pool gradually so Stop takes effect quickly
@@ -408,6 +427,9 @@ class Migrator:
                 except QuotaExhausted:
                     quota_hit = True
                     self.stop_event.set()
+                except GoogleAuthError as e:
+                    auth_err = auth_err or e   # file stays pending; retried on next start
+                    self.stop_event.set()
                 except Exception as e:  # noqa
                     self.state.mark(a, "error", error=str(e)[:300])
                     self.inc("errors_run")
@@ -418,15 +440,22 @@ class Migrator:
                     except QuotaExhausted:
                         quota_hit = True
                         self.stop_event.set()
+                    except GoogleAuthError as e:
+                        auth_err = auth_err or e
+                        self.stop_event.set()
+                        pending.clear()
                 if not self.stop_event.is_set():
                     nxt = next(it, None)
                     if nxt is not None:
                         futures[ex.submit(work, nxt)] = nxt
-        while pending:
+        while pending and not auth_err:
             try:
                 flush()
             except QuotaExhausted:
                 quota_hit = True
+                break
+            except GoogleAuthError as e:
+                auth_err = e
                 break
         try:
             os.rmdir(tmpdir)
@@ -436,6 +465,8 @@ class Migrator:
             gid = self.state.done_checksum(a["checksum"])
             if gid:
                 self.state.mark(a, "dup", gp_id=gid)
+        if auth_err:
+            raise auth_err
         if quota_hit:
             raise QuotaExhausted("daily quota")
 
