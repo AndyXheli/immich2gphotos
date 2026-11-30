@@ -193,7 +193,13 @@ def count_library(immich):
         albums.append({"id": al["id"], "name": al.get("albumName") or "Untitled", "count": len(ids)})
     active_ids = {a["id"] for a in active}
     lib_ids = {a["id"] for a in lib}
-    return {
+    server = {}
+    try:   # Immich's own numbers, to cross-check what we read
+        st = immich.get("/assets/statistics")
+        server = {"server_images": st.get("images"), "server_videos": st.get("videos"), "server_total": st.get("total")}
+    except Exception:
+        pass
+    return {**server,
         "library": len(active),
         "photos": sum(1 for a in active if a.get("type") != "VIDEO"),
         "videos": sum(1 for a in active if a.get("type") == "VIDEO"),
@@ -372,6 +378,9 @@ class Migrator:
         else:
             self.log("Reading Immich library (this can take a minute)...")
             assets = read_library(immich, include_archived, self.log)
+            lib_count = len([a for a in assets if wanted(a, include_archived)])
+            in_alb = len([a for a in assets if a["id"] in album_assets])
+            self.log(f"Immich library: {lib_count} items ({in_alb} in albums, {lib_count - in_alb} not in any album)")
             if scope == "library":
                 assets = [a for a in assets if a["id"] not in album_assets]
             elif recreate_albums:   # include photos shared into your albums by other users

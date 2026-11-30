@@ -440,6 +440,13 @@ function scopeCount(sc) {
   const ids = new Set(sel), picked = c.albums.filter(a => ids.has(a.id));
   return { v: picked.reduce((t, a) => t + a.count, 0), approx: picked.length > 1 };
 }
+function serverCheck(c) {
+  if (c.server_total == null) return '';
+  const ours = c.library + c.archived, diff = Math.abs(c.server_total - ours);
+  const ok = diff <= Math.max(5, c.server_total * 0.01);
+  return `<span style="color:var(--${ok ? 'ok' : 'warn'})">Immich reports <b style="color:inherit">${n(c.server_images)}</b> photos · <b style="color:inherit">${n(c.server_videos)}</b> videos`
+    + (ok ? ' ✓ matches' : ` – app read ${n(ours)} (incl. archived); ${n(diff)} differ`) + '</span>';
+}
 function renderCounts() {
   const c = curCounts;
   $('countStatus').textContent = c.status === 'running' ? 'Counting Immich library…' : c.status === 'error' ? 'Count failed: ' + c.error
@@ -448,7 +455,7 @@ function renderCounts() {
   $('countSummary').innerHTML = c.status === 'done'
     ? `<span><b>${n(c.library)}</b> items in Immich</span><span><b>${n(c.photos)}</b> photos · <b>${n(c.videos)}</b> videos</span>
        <span><b>${n(c.in_albums)}</b> in ${n(c.albums.length)} albums</span><span><b>${n(c.not_in_albums)}</b> not in any album</span>
-       <span><b>${n(c.archived)}</b> archived</span>` : '';
+       <span><b>${n(c.archived)}</b> archived</span>${serverCheck(c)}` : '';
   const show = (id, sc) => { const r = scopeCount(sc); $(id).textContent = r ? (r.approx ? '≤ ' : '') + n(r.v) : (c.status === 'running' ? '…' : '–'); };
   show('cAll', 'all'); show('cLib', 'library'); show('cAlb', 'albums');
   $('cArch').textContent = c.status === 'done' ? `(${n(c.archived)})` : '';
