@@ -15,7 +15,9 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import Flow
 
-from migrator import SCOPES, GPhotos, Immich, Migrator
+import time
+
+from migrator import SCOPES, GPhotos, Immich, Migrator, count_library
 
 DATA = os.environ.get("DATA_DIR", "/data")
 # Optional env overrides - everything can be configured in the UI.
@@ -72,7 +74,26 @@ class Job:
         os.makedirs(self.dir, exist_ok=True)
         self.cfg_path = os.path.join(self.dir, "config.json")
         self.token_path = os.path.join(self.dir, "token.json")
+        self.counts_path = os.path.join(self.dir, "counts.json")
         self.migrator = Migrator(self.dir)
+        self.counts = read_json(self.counts_path, {"status": "none"})
+        if self.counts.get("status") == "running":
+            self.counts = {"status": "none"}
+
+    def start_count(self):
+        if self.counts.get("status") == "running":
+            return
+        immich = self.immich()
+        self.counts = {"status": "running", "started": time.time()}
+
+        def run():
+            try:
+                c = count_library(immich)
+                self.counts = {"status": "done", "at": time.time(), **c}
+                write_json(self.counts_path, self.counts)
+            except Exception as e:  # noqa
+                self.counts = {"status": "error", "error": str(e)[:300]}
+        threading.Thread(target=run, daemon=True).start()
 
     @property
     def cfg(self):
@@ -367,7 +388,14 @@ def job_state(jid: str):
             "google_connected": bool(creds and creds.refresh_token),
             "google_email": c.get("google_email", ""),
             "options": c.get("options", {}),
+            "counts": job.counts,
             "migration": job.migrator.snapshot()}
+
+
+@app.post("/api/jobs/{jid}/count")
+def job_count(jid: str):
+    get_job(jid).start_count()
+    return {"ok": True}
 
 
 @app.post("/api/jobs/{jid}/config")
@@ -382,6 +410,10 @@ async def job_config(jid: str, request: Request):
         c["immich_key"] = body["immich_key"].strip()
     if "verify_tls" in body:
         c["verify_tls"] = bool(body["verify_tls"])
+    if body.get("immich_key") or ("immich_url" in body and body["immich_url"].strip().rstrip("/") != job.cfg.get("immich_url")):
+        job.counts = {"status": "none"}
+        if os.path.exists(job.counts_path):
+            os.remove(job.counts_path)
     job.save(c)
     return {"ok": True}
 
@@ -458,7 +490,9 @@ async def start(jid: str, request: Request):
             raise HTTPException(400, "Connect a Google account to this migration first")
         gp = GPhotos(creds, on_refresh=job.save_creds)
     job.update(options={k: opts.get(k) for k in
-                        ("include_archived", "recreate_albums", "albums_only", "album_ids", "workers")})
+                        ("scope", "include_archived", "recreate_albums", "album_ids", "workers")})
+    if opts.get("scope") == "albums" and not opts.get("album_ids") and opts.get("album_ids") is not None:
+        raise HTTPException(400, "Select at least one album")
     job.migrator._opt_workers = int(opts.get("workers") or 4)
     try:
         job.migrator.start(immich, gp, opts)

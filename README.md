@@ -29,7 +29,7 @@ For each migration:
 0. **App access**: set a password. If the app is behind a proxy, also set the public URL. It's auto-detected otherwise.
 1. **Immich**: enter the server URL and an API key (Account Settings → API Keys). Click **Save & test**.
 2. **Google Photos**: upload the client JSON, then click **Connect Google account**.
-3. **What to migrate**: choose whether to include archived photos, whether to recreate albums, and which albums.
+3. **What to upload**: the app counts your Immich library, then you choose **Everything** (library + albums), **Library only** (photos not in any album) or **Albums only** (the albums you pick). To do the library and the albums as separate runs, use the same migration for both so photos in both are uploaded once.
 4. Click **Dry run** to preview, then **Start migration**.
 
 You can close the browser and the migration keeps running. Stop it at any time; **Start** resumes where it left off. If it hits Google's daily quota, the status changes to `quota`. Press Start again the next day.

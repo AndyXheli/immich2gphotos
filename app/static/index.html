@@ -72,6 +72,17 @@
   .jobhead input { font-size: 18px; font-weight: 650; background: transparent; border: 1px solid transparent; padding: 4px 8px; margin-left: -8px; max-width: 420px; width: auto; field-sizing: content; min-width: 120px; }
   .jobhead input:hover, .jobhead input:focus { border-color: var(--line); background: var(--card); }
 
+  .summary { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--muted); margin: -4px 0 12px; }
+  .summary b { color: var(--text); font-variant-numeric: tabular-nums; }
+  .scopes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .scope { display: flex; align-items: flex-start; gap: 10px; margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px;
+           background: var(--bg); cursor: pointer; color: var(--text); font-size: 14px; }
+  .scope:has(input:checked) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .scope input { margin-top: 3px; }
+  .scope div { display: flex; flex-direction: column; flex: 1; line-height: 1.3; }
+  .scope div span { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .scope em { font-style: normal; font-weight: 650; font-size: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  @media (max-width: 760px) { .scopes { grid-template-columns: 1fr; } }
   .albums { max-height: 220px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin-top: 8px; }
   .albums .check span.count { margin-left: auto; color: var(--muted); font-size: 12px; }
   .bar { height: 10px; background: var(--line); border-radius: 99px; overflow: hidden; margin: 14px 0 8px; }
@@ -200,18 +211,33 @@
 
       <!-- Options -->
       <section class="card wide">
-        <h2><span class="step" id="s3">3</span> What to migrate</h2>
-        <label class="check"><input type="checkbox" id="optArchived"> Include archived photos</label>
-        <label class="check"><input type="checkbox" id="optAlbums" checked> Recreate albums in Google Photos</label>
-        <label class="check"><input type="checkbox" id="optAlbumsOnly"> Only migrate photos that are in albums</label>
-        <div class="row" style="margin-top:6px">
+        <h2><span class="step" id="s3">3</span> What to upload
+          <span style="flex:1"></span>
+          <span class="muted" id="countStatus" style="font-weight:400"></span>
+          <button class="ghost" id="btnRecount" onclick="recount()" title="Re-count Immich library">↻ Count</button></h2>
+        <div class="summary" id="countSummary"></div>
+        <div class="scopes">
+          <label class="scope"><input type="radio" name="scope" value="all" onchange="scopeChanged()">
+            <div><b>Everything</b><span>Whole library, then recreate albums</span></div><em id="cAll">–</em></label>
+          <label class="scope"><input type="radio" name="scope" value="library" onchange="scopeChanged()">
+            <div><b>Library only</b><span>Photos not in any album · no albums created</span></div><em id="cLib">–</em></label>
+          <label class="scope"><input type="radio" name="scope" value="albums" onchange="scopeChanged()">
+            <div><b>Albums only</b><span>Selected albums, recreated with their photos</span></div><em id="cAlb">–</em></label>
+        </div>
+        <div class="row" id="albumRow" style="margin-top:12px">
           <button onclick="toggleAlbums()">Choose albums…</button>
           <span class="muted" id="albumSummary">All albums</span>
+        </div>
+        <div class="albums" id="albumList" style="display:none"></div>
+        <div class="row" style="margin-top:10px; gap:18px">
+          <label class="check" style="margin:0"><input type="checkbox" id="optArchived" onchange="renderCounts()"> Include archived <span class="muted" id="cArch"></span></label>
+          <label class="check" style="margin:0" id="recreateWrap"><input type="checkbox" id="optAlbums" checked> Recreate albums in Google Photos</label>
           <span style="flex:1"></span>
           <label style="margin:0">Parallel uploads</label>
           <input type="number" id="optWorkers" value="4" min="1" max="16" style="width:70px">
         </div>
-        <div class="albums" id="albumList" style="display:none"></div>
+        <p class="muted" style="margin:12px 0 0">Doing the library and albums as separate runs? Keep them in <b>this same migration</b> –
+          it remembers what's already uploaded, so a photo that's in both is only uploaded once.</p>
       </section>
 
       <!-- Progress -->
@@ -270,6 +296,9 @@ let G = null;             // global state
 let current = null;       // selected job id
 let jobAlbums = {};       // jobId -> {loaded, selected:null|[ids]}
 let formJob = null;       // job whose values are in the form
+let curCounts = { status: 'none' };
+let autoCounted = {};
+const n = x => (x ?? 0).toLocaleString();
 
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show');
   clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 3200); }
@@ -353,6 +382,7 @@ async function saveImmich() {
     $('immichKey').value = '';
     const r = await api(J('/immich/test'), { method: 'POST' });
     setPill('immichStatus', 'ok', 'Connected as ' + r.user);
+    recount();
     delete jobAlbums[current]; $('albumList').style.display = 'none'; refresh();
   } catch (e) { setPill('immichStatus', 'err', 'Failed'); toast(e.message); }
 }
@@ -371,7 +401,7 @@ async function toggleAlbums() {
   const box = $('albumList'), st = jobAlbums[current] ||= { loaded: false, selected: null };
   if (st.loaded && box.dataset.job === current) { box.style.display = box.style.display === 'none' ? 'block' : 'none'; return; }
   try {
-    const albums = await api(J('/immich/albums'));
+    const albums = curCounts.status === 'done' ? curCounts.albums : await api(J('/immich/albums'));
     const sel = st.selected ? new Set(st.selected) : null;
     box.innerHTML = `<label class="check"><input type="checkbox" id="albAll" onchange="toggleAll(this)"> <b>All albums</b></label>` +
       albums.map(a => `<label class="check"><input type="checkbox" class="alb" value="${a.id}" ${!sel || sel.has(a.id) ? 'checked' : ''} onchange="albChanged()">
@@ -385,17 +415,56 @@ function albChanged() {
   $('albAll').checked = on.length === all.length;
   jobAlbums[current].selected = on.length === all.length ? null : on.map(x => x.value);
   $('albumSummary').textContent = jobAlbums[current].selected ? `${on.length} of ${all.length} albums` : 'All albums';
+  renderCounts();
+}
+const scope = () => document.querySelector('input[name=scope]:checked')?.value || 'all';
+function scopeChanged() {
+  const sc = scope();
+  $('albumRow').style.display = sc === 'library' ? 'none' : '';
+  if (sc === 'library') $('albumList').style.display = 'none';
+  $('recreateWrap').style.display = sc === 'library' ? 'none' : '';
+  if (sc === 'albums') $('optAlbums').checked = true;
+  $('albumRow').querySelector('button').textContent = sc === 'albums' ? 'Choose albums…' : 'Choose albums to recreate…';
+  renderCounts();
+}
+async function recount() {
+  try { await api(J('/count'), { method: 'POST' }); curCounts = { status: 'running' }; renderCounts(); } catch (e) { toast(e.message); }
+}
+function scopeCount(sc) {
+  const c = curCounts, arch = $('optArchived').checked;
+  if (c.status !== 'done') return null;
+  if (sc === 'all') return { v: c.library + (arch ? c.archived : 0) };
+  if (sc === 'library') return { v: arch ? c.not_in_albums_incl_archived : c.not_in_albums };
+  const sel = jobAlbums[current]?.selected;
+  if (!sel) return { v: c.in_albums };
+  const ids = new Set(sel), picked = c.albums.filter(a => ids.has(a.id));
+  return { v: picked.reduce((t, a) => t + a.count, 0), approx: picked.length > 1 };
+}
+function renderCounts() {
+  const c = curCounts;
+  $('countStatus').textContent = c.status === 'running' ? 'Counting Immich library…' : c.status === 'error' ? 'Count failed: ' + c.error
+    : c.status === 'done' ? 'Counted ' + new Date(c.at * 1000).toLocaleString() : '';
+  $('btnRecount').disabled = c.status === 'running';
+  $('countSummary').innerHTML = c.status === 'done'
+    ? `<span><b>${n(c.library)}</b> items in Immich</span><span><b>${n(c.photos)}</b> photos · <b>${n(c.videos)}</b> videos</span>
+       <span><b>${n(c.in_albums)}</b> in ${n(c.albums.length)} albums</span><span><b>${n(c.not_in_albums)}</b> not in any album</span>
+       <span><b>${n(c.archived)}</b> archived</span>` : '';
+  const show = (id, sc) => { const r = scopeCount(sc); $(id).textContent = r ? (r.approx ? '≤ ' : '') + n(r.v) : (c.status === 'running' ? '…' : '–'); };
+  show('cAll', 'all'); show('cLib', 'library'); show('cAlb', 'albums');
+  $('cArch').textContent = c.status === 'done' ? `(${n(c.archived)})` : '';
 }
 
 async function start(dry) {
-  const j = G.jobs.find(x => x.id === current);
-  if (!dry && !confirm(`Start uploading “${j.name}” to ${j.google_email || 'Google Photos'}?`)) return;
+  const j = G.jobs.find(x => x.id === current), sc = scope(), cnt = scopeCount(sc);
+  const label = { all: 'everything', library: 'library only (photos not in albums)', albums: 'albums only' }[sc];
+  if (sc === 'albums' && jobAlbums[current]?.selected?.length === 0) return toast('Select at least one album');
+  if (!dry && !confirm(`Upload ${label}${cnt ? ` – ${cnt.approx ? 'up to ' : ''}${n(cnt.v)} items` : ''} from “${j.name}” to ${j.google_email || 'Google Photos'}?`)) return;
   const others = G.jobs.filter(x => x.running && x.id !== current);
   if (!dry && others.length && !confirm(`${others.length} other migration(s) are running. They share the same Google daily quota. Start anyway?`)) return;
   try {
     await api(J('/start'), { method: 'POST', body: JSON.stringify({
-      dry_run: dry, include_archived: $('optArchived').checked, recreate_albums: $('optAlbums').checked,
-      albums_only: $('optAlbumsOnly').checked, album_ids: jobAlbums[current]?.selected ?? null, workers: +$('optWorkers').value }) });
+      dry_run: dry, scope: sc, include_archived: $('optArchived').checked, recreate_albums: sc !== 'library' && $('optAlbums').checked,
+      album_ids: sc === 'library' ? null : (jobAlbums[current]?.selected ?? null), workers: +$('optWorkers').value }) });
     refresh();
   } catch (e) { toast(e.message); }
 }
@@ -444,11 +513,17 @@ function renderJob(j) {
     const o = j.options || {};
     $('optArchived').checked = !!o.include_archived;
     $('optAlbums').checked = o.recreate_albums !== false;
-    $('optAlbumsOnly').checked = !!o.albums_only;
+    const sc0 = o.scope || (o.albums_only ? 'albums' : 'all');
+    document.querySelector(`input[name=scope][value=${sc0}]`).checked = true;
     $('optWorkers').value = o.workers || 4;
     jobAlbums[j.id] ||= { loaded: false, selected: o.album_ids || null };
     $('albumSummary').textContent = jobAlbums[j.id].selected ? `${jobAlbums[j.id].selected.length} selected albums` : 'All albums';
     formJob = j.id;
+    curCounts = j.counts; scopeChanged();
+  }
+  if (JSON.stringify(curCounts) !== JSON.stringify(j.counts)) { curCounts = j.counts; renderCounts(); }
+  if (j.counts.status === 'none' && j.immich_url && j.immich_key_set && !autoCounted[j.id] && !j.migration.running) {
+    autoCounted[j.id] = true; recount();
   }
   if (document.activeElement !== $('jobName')) $('jobName').value = j.name;
   $('keyHint').textContent = j.immich_key_hint ? `(saved ${j.immich_key_hint})` : '';

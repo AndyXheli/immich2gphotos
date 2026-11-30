@@ -159,6 +159,52 @@ def wanted(a, include_archived):
     return True
 
 
+SCOPE_NAMES = {"all": "Everything (library + albums)", "library": "Library only (photos not in any album)",
+               "albums": "Albums only"}
+
+
+def read_library(immich, include_archived, log=lambda *a, **k: None):
+    assets, seen = [], set()
+    queries = [{"withExif": True}]
+    if include_archived:
+        queries.append({"withExif": True, "visibility": "archive"})
+    for qx in queries:
+        try:
+            for a in immich.search(qx):
+                if a["id"] not in seen:
+                    seen.add(a["id"])
+                    assets.append(a)
+        except requests.HTTPError as e:
+            if qx is queries[0]:
+                raise
+            log(f"Archived query not supported by this Immich version: {e}", "warn")
+    return assets
+
+
+def count_library(immich):
+    """Counts for the UI: library totals, archived, album coverage, per-album sizes."""
+    lib = [a for a in read_library(immich, True) if wanted(a, True)]
+    active = [a for a in lib if wanted(a, False)]
+    archived = len(lib) - len(active)
+    albums, in_album = [], set()
+    for al in immich.albums():
+        ids = {a["id"] for a in immich.album_assets(al["id"]) if wanted(a, True)}
+        in_album |= ids
+        albums.append({"id": al["id"], "name": al.get("albumName") or "Untitled", "count": len(ids)})
+    active_ids = {a["id"] for a in active}
+    lib_ids = {a["id"] for a in lib}
+    return {
+        "library": len(active),
+        "photos": sum(1 for a in active if a.get("type") != "VIDEO"),
+        "videos": sum(1 for a in active if a.get("type") == "VIDEO"),
+        "archived": archived,
+        "in_albums": len(in_album),
+        "not_in_albums": len(active_ids - in_album),
+        "not_in_albums_incl_archived": len(lib_ids - in_album),
+        "albums": sorted(albums, key=lambda a: a["name"].lower()),
+    }
+
+
 # ----------------------------------------------------------------------------- Google
 class GPhotos:
     def __init__(self, creds, on_refresh=None):
@@ -300,46 +346,42 @@ class Migrator:
 
     def _scan_and_migrate(self, immich, gp, opts):
         include_archived = bool(opts.get("include_archived"))
-        albums_only = bool(opts.get("albums_only"))
-        recreate_albums = opts.get("recreate_albums", True)
+        # scope: "all" (library + albums), "library" (photos not in any album), "albums" (selected albums)
+        scope = opts.get("scope") or ("albums" if opts.get("albums_only") else "all")
+        recreate_albums = scope != "library" and opts.get("recreate_albums", True)
         selected = set(opts.get("album_ids") or [])
         dry = bool(opts.get("dry_run"))
+        self.log(f"Scope: {SCOPE_NAMES.get(scope, scope)}")
 
         self.log("Reading Immich albums...")
-        albums = immich.albums()
-        if selected:
-            albums = [a for a in albums if a["id"] in selected]
+        all_albums = immich.albums()
+        albums = [a for a in all_albums if a["id"] in selected] if selected and scope != "library" else all_albums
         album_assets = {}
         for al in albums:
             if self.stop_event.is_set():
                 raise Stopped()
             for a in immich.album_assets(al["id"]):
                 album_assets[a["id"]] = a
-                self.state.q("INSERT OR IGNORE INTO album_items(album_immich_id, immich_asset_id) VALUES(?,?)",
-                             al["id"], a["id"])
+                if scope != "library":
+                    self.state.q("INSERT OR IGNORE INTO album_items(album_immich_id, immich_asset_id) VALUES(?,?)",
+                                 al["id"], a["id"])
         self.log(f"{len(albums)} albums, {len(album_assets)} album assets")
 
-        if albums_only:
+        if scope == "albums":
             assets = list(album_assets.values())
         else:
             self.log("Reading Immich library (this can take a minute)...")
-            assets, seen = [], set()
-            queries = [{"withExif": True}]
-            if include_archived:
-                queries.append({"withExif": True, "visibility": "archive"})
-            for qx in queries:
-                try:
-                    for a in immich.search(qx):
-                        if a["id"] not in seen:
-                            seen.add(a["id"])
-                            assets.append(a)
-                except requests.HTTPError as e:
-                    if qx is queries[0]:
-                        raise
-                    self.log(f"Archived query not supported by this Immich version: {e}", "warn")
+            assets = read_library(immich, include_archived, self.log)
+            if scope == "library":
+                assets = [a for a in assets if a["id"] not in album_assets]
+            elif recreate_albums:   # include photos shared into your albums by other users
+                have = {a["id"] for a in assets}
+                assets += [a for i, a in album_assets.items() if i not in have]
         assets = [a for a in assets if wanted(a, include_archived)]
         self.set(total=len(assets))
         self.log(f"{len(assets)} assets in scope")
+        if not recreate_albums:
+            albums = []
 
         interrupted = None
         try:
