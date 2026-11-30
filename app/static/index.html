@@ -218,11 +218,11 @@
         <div class="summary" id="countSummary"></div>
         <div class="scopes">
           <label class="scope"><input type="radio" name="scope" value="all" onchange="scopeChanged()">
-            <div><b>Everything</b><span>Whole library, then recreate albums</span></div><em id="cAll">–</em></label>
-          <label class="scope"><input type="radio" name="scope" value="library" onchange="scopeChanged()">
-            <div><b>Library only</b><span>Photos not in any album · no albums created</span></div><em id="cLib">–</em></label>
+            <div><b>All my photos</b><span>Your entire Immich library (albums optional)</span></div><em id="cAll">–</em></label>
           <label class="scope"><input type="radio" name="scope" value="albums" onchange="scopeChanged()">
             <div><b>Albums only</b><span>Selected albums, recreated with their photos</span></div><em id="cAlb">–</em></label>
+          <label class="scope"><input type="radio" name="scope" value="library" onchange="scopeChanged()">
+            <div><b>Only photos not in albums</b><span>Skips anything in an album · no albums created</span></div><em id="cLib">–</em></label>
         </div>
         <div class="row" id="albumRow" style="margin-top:12px">
           <button onclick="toggleAlbums()">Choose albums…</button>
@@ -231,7 +231,7 @@
         <div class="albums" id="albumList" style="display:none"></div>
         <div class="row" style="margin-top:10px; gap:18px">
           <label class="check" style="margin:0"><input type="checkbox" id="optArchived" onchange="renderCounts()"> Include archived <span class="muted" id="cArch"></span></label>
-          <label class="check" style="margin:0" id="recreateWrap"><input type="checkbox" id="optAlbums" checked> Recreate albums in Google Photos</label>
+          <label class="check" style="margin:0" id="recreateWrap"><input type="checkbox" id="optAlbums" checked onchange="scopeChanged()"> Recreate albums in Google Photos</label>
           <span style="flex:1"></span>
           <label style="margin:0">Parallel uploads</label>
           <input type="number" id="optWorkers" value="4" min="1" max="16" style="width:70px">
@@ -425,6 +425,7 @@ function scopeChanged() {
   $('recreateWrap').style.display = sc === 'library' ? 'none' : '';
   if (sc === 'albums') $('optAlbums').checked = true;
   $('albumRow').querySelector('button').textContent = sc === 'albums' ? 'Choose albums…' : 'Choose albums to recreate…';
+  $('albumRow').style.display = sc === 'library' || (sc === 'all' && !$('optAlbums').checked) ? 'none' : '';
   renderCounts();
 }
 async function recount() {
@@ -433,7 +434,7 @@ async function recount() {
 function scopeCount(sc) {
   const c = curCounts, arch = $('optArchived').checked;
   if (c.status !== 'done') return null;
-  if (sc === 'all') return { v: c.library + (arch ? c.archived : 0) };
+  if (sc === 'all') return { v: c.server_total != null && arch ? c.server_total : c.library + (arch ? c.archived : 0) };
   if (sc === 'library') return { v: arch ? c.not_in_albums_incl_archived : c.not_in_albums };
   const sel = jobAlbums[current]?.selected;
   if (!sel) return { v: c.in_albums };
@@ -453,7 +454,7 @@ function renderCounts() {
     : c.status === 'done' ? 'Counted ' + new Date(c.at * 1000).toLocaleString() : '';
   $('btnRecount').disabled = c.status === 'running';
   $('countSummary').innerHTML = c.status === 'done'
-    ? `<span><b>${n(c.library)}</b> items in Immich</span><span><b>${n(c.photos)}</b> photos · <b>${n(c.videos)}</b> videos</span>
+    ? `<span><b>${n(c.library)}</b> items read by app</span><span><b>${n(c.photos)}</b> photos · <b>${n(c.videos)}</b> videos</span>
        <span><b>${n(c.in_albums)}</b> in ${n(c.albums.length)} albums</span><span><b>${n(c.not_in_albums)}</b> not in any album</span>
        <span><b>${n(c.archived)}</b> archived</span>${serverCheck(c)}` : '';
   const show = (id, sc) => { const r = scopeCount(sc); $(id).textContent = r ? (r.approx ? '≤ ' : '') + n(r.v) : (c.status === 'running' ? '…' : '–'); };
@@ -463,7 +464,7 @@ function renderCounts() {
 
 async function start(dry) {
   const j = G.jobs.find(x => x.id === current), sc = scope(), cnt = scopeCount(sc);
-  const label = { all: 'everything', library: 'library only (photos not in albums)', albums: 'albums only' }[sc];
+  const label = { all: 'all your photos', library: 'only photos not in albums', albums: 'albums only' }[sc];
   if (sc === 'albums' && jobAlbums[current]?.selected?.length === 0) return toast('Select at least one album');
   if (!dry && !confirm(`Upload ${label}${cnt ? ` – ${cnt.approx ? 'up to ' : ''}${n(cnt.v)} items` : ''} from “${j.name}” to ${j.google_email || 'Google Photos'}?`)) return;
   const others = G.jobs.filter(x => x.running && x.id !== current);

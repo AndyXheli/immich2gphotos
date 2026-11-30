@@ -134,9 +134,19 @@ class Immich:
 
     def album_assets(self, album_id):
         data = self.get(f"/albums/{album_id}", withoutAssets="false")
+        expected = data.get("assetCount")
         if data.get("assets"):
             return data["assets"]
-        return list(self.search({"albumIds": [album_id]}))
+        if not expected:
+            return []
+        found = []
+        for a in self.search({"albumIds": [album_id]}):
+            found.append(a)
+            # if Immich ignores the album filter it returns the whole library - stop early
+            if len(found) > expected * 1.05 + 10:
+                raise RuntimeError(f"Album '{data.get('albumName')}' lookup returned more photos than the album "
+                                   f"has ({expected}); this Immich version doesn't support album filtering")
+        return found
 
     def download(self, asset_id, dest, stop):
         with self.s.get(f"{self.base}/assets/{asset_id}/original", stream=True, timeout=600) as r:
@@ -188,7 +198,10 @@ def count_library(immich):
     archived = len(lib) - len(active)
     albums, in_album = [], set()
     for al in immich.albums():
-        ids = {a["id"] for a in immich.album_assets(al["id"]) if wanted(a, True)}
+        try:
+            ids = {a["id"] for a in immich.album_assets(al["id"]) if wanted(a, True)}
+        except RuntimeError:
+            ids = set()
         in_album |= ids
         albums.append({"id": al["id"], "name": al.get("albumName") or "Untitled", "count": len(ids)})
     active_ids = {a["id"] for a in active}
@@ -366,7 +379,12 @@ class Migrator:
         for al in albums:
             if self.stop_event.is_set():
                 raise Stopped()
-            for a in immich.album_assets(al["id"]):
+            try:
+                items = immich.album_assets(al["id"])
+            except RuntimeError as e:
+                self.log(str(e), "warn")
+                continue
+            for a in items:
                 album_assets[a["id"]] = a
                 if scope != "library":
                     self.state.q("INSERT OR IGNORE INTO album_items(album_immich_id, immich_asset_id) VALUES(?,?)",
@@ -379,6 +397,17 @@ class Migrator:
             self.log("Reading Immich library (this can take a minute)...")
             assets = read_library(immich, include_archived, self.log)
             lib_count = len([a for a in assets if wanted(a, include_archived)])
+            try:   # sanity check against Immich's own totals
+                st = immich.get("/assets/statistics")
+                expected = st.get("total") or 0
+                read_all = len([a for a in assets if wanted(a, True)])
+                if include_archived and expected and read_all < expected * 0.99:
+                    self.log(f"Warning: Immich reports {expected} items but only {read_all} were read. "
+                             f"Some photos may be missed - please report this.", "warn")
+                else:
+                    self.log(f"Immich reports {st.get('images')} photos and {st.get('videos')} videos")
+            except Exception:
+                pass
             in_alb = len([a for a in assets if a["id"] in album_assets])
             self.log(f"Immich library: {lib_count} items ({in_alb} in albums, {lib_count - in_alb} not in any album)")
             if scope == "library":
