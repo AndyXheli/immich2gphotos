@@ -27,6 +27,10 @@ class Stopped(Exception):
     pass
 
 
+class InvalidMediaItem(Exception):
+    """Google won't add this item to an album (usually: it already existed in the library, not app-created)."""
+
+
 class GoogleAuthError(Exception):
     """Google rejected the request for every file (API disabled, revoked sign-in...). Stop the run."""
 
@@ -184,6 +188,8 @@ class GPhotos:
             elif r.status_code < 500:
                 if r.status_code in (401, 403):
                     raise GoogleAuthError(google_auth_message(r.status_code, r.text))
+                if r.status_code == 400 and "invalid media item id" in r.text.lower():
+                    raise InvalidMediaItem(r.text[:300])
                 if r.status_code >= 400:
                     raise RuntimeError(f"Google {r.status_code}: {r.text[:300]}")
                 return r
@@ -484,6 +490,19 @@ class Migrator:
 
     _opt_workers = 4
 
+    def _add_safely(self, gp, album_id, chunk):
+        """Add (immich_id, gp_id) pairs; on 'invalid media item id' bisect to isolate the bad ones."""
+        try:
+            gp.add_to_album(album_id, [g for _, g in chunk])
+            return chunk, []
+        except InvalidMediaItem:
+            if len(chunk) == 1:
+                return [], chunk
+            mid = len(chunk) // 2
+            ok1, bad1 = self._add_safely(gp, album_id, chunk[:mid])
+            ok2, bad2 = self._add_safely(gp, album_id, chunk[mid:])
+            return ok1 + ok2, bad1 + bad2
+
     def _migrate_albums(self, gp, albums, dry, honor_stop=True):
         self.set(phase="albums", albums_total=len(albums), albums_done=0)
         for al in albums:
@@ -513,11 +532,29 @@ class Migrator:
                 self.state.q("INSERT OR REPLACE INTO albums(immich_id, title, gp_id) VALUES(?,?,?)",
                              al["id"], title, gp_album)
                 self.log(f"Created album '{title}'")
-            for i in range(0, len(ids), BATCH):
-                chunk = ids[i:i + BATCH]
-                gp.add_to_album(gp_album, [g for _, g in chunk])
-                for iid, _ in chunk:
-                    self.state.q("UPDATE album_items SET added=1 WHERE album_immich_id=? AND immich_asset_id=?",
-                                 al["id"], iid)
-            self.log(f"Album '{title}': added {len(ids)} items")
+            added, rejected = 0, []
+            try:
+                for i in range(0, len(ids), BATCH):
+                    ok, bad = self._add_safely(gp, gp_album, ids[i:i + BATCH])
+                    for iid, _ in ok:
+                        self.state.q("UPDATE album_items SET added=1 WHERE album_immich_id=? AND immich_asset_id=?",
+                                     al["id"], iid)
+                    for iid, _ in bad:   # 2 = Google refused; don't retry every run
+                        self.state.q("UPDATE album_items SET added=2 WHERE album_immich_id=? AND immich_asset_id=?",
+                                     al["id"], iid)
+                    added += len(ok)
+                    rejected += bad
+            except (QuotaExhausted, GoogleAuthError, Stopped):
+                raise
+            except Exception as e:  # noqa - one bad album shouldn't kill the run
+                self.log(f"Album '{title}': {e}", "error")
+            self.log(f"Album '{title}': added {added} items")
+            if rejected:
+                names = [r[0] for r in self.state.q(
+                    "SELECT filename FROM assets WHERE immich_id IN (%s) LIMIT 5" % ",".join("?" * min(len(rejected), 5)),
+                    *[iid for iid, _ in rejected[:5]])]
+                self.log(f"Album '{title}': {len(rejected)} item(s) couldn't be added - they already existed in your "
+                         f"Google Photos before this tool uploaded them, and Google only lets apps add their own "
+                         f"uploads to albums. They are in your library, just not in this album. "
+                         f"e.g. {', '.join(names)}", "warn")
             self.inc("albums_done")
