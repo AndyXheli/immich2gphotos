@@ -66,7 +66,7 @@ button.sm { padding: 5px 10px; font-size: 12.5px; border-radius: 8px; }
 button:disabled, .btn.disabled { opacity: .45; cursor: not-allowed; pointer-events: none; box-shadow: none; }
 .full { width: 100%; justify-content: center; }
 label.f { display: block; font-size: 12px; font-weight: 550; color: var(--text2); margin: 14px 0 6px; }
-input[type=text], input[type=password], input[type=number], input[type=search], select {
+input[type=text], input[type=password], input[type=number], input[type=search], input[type=time], select {
   width: 100%; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line2); background: var(--bg2); color: var(--text);
   font: inherit; outline: none; transition: border-color .15s, box-shadow .15s; }
 input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
@@ -264,6 +264,13 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .toast.err { border-left-color: var(--crit); } .toast.ok { border-left-color: var(--good); }
 @keyframes tin { from { transform: translateY(8px); opacity: 0; } }
 .hidden { display: none !important; }
+.switch { position: relative; width: 38px; height: 22px; flex: none; }
+.switch input { opacity: 0; width: 0; height: 0; }
+.switch span { position: absolute; inset: 0; background: var(--line2); border-radius: 22px; cursor: pointer; transition: background .15s; }
+.switch span::before { content: ""; position: absolute; width: 16px; height: 16px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: transform .15s; }
+.switch input:checked + span { background: var(--accent); } .switch input:checked + span::before { transform: translateX(16px); }
+.organize { display: block; cursor: pointer; margin-top: 14px; padding: 12px 14px; border-radius: 12px; border: 1.5px dashed var(--line2); background: var(--bg2); }
+.organize:has(input:checked) { border-style: solid; border-color: var(--accent); background: var(--accent-soft); }
 
 @media (max-width: 1100px) { .kpis { grid-template-columns: repeat(3, 1fr); } }
 @media (max-width: 900px) {
@@ -309,6 +316,8 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
     <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-5-5l5 5-5 5"/></symbol>
     <symbol id="i-loader" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9"/></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-sync" viewBox="0 0 24 24"><path d="M20 12a8 8 0 0 1-13.7 5.7M4 12a8 8 0 0 1 13.7-5.7M18 3v4h-4M6 21v-4h4"/></symbol>
     <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></symbol>
   </defs>
 </svg>
@@ -354,10 +363,12 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
             <svg class="i" style="color:var(--text3)"><use href="#i-arrow"/></svg>
             <span class="chip"><svg class="dicon"><use id="destIconUse" href="#d-google"/></svg><span id="destLabel"></span></span>
             <span id="phasePill" class="pill">idle</span>
+            <span id="autoChip" class="pill plain hidden" title="Automatic incremental sync"></span>
           </div>
         </div>
         <div class="actions">
           <button id="btnDry" onclick="start(true)" title="Preview what would happen - uploads nothing"><svg class="i"><use href="#i-flask"/></svg>Dry run</button>
+          <button id="btnSync" class="hidden" onclick="syncNow()" title="Upload only photos added since the last sync"><svg class="i"><use href="#i-sync"/></svg>Sync now</button>
           <button class="primary" id="btnStart" onclick="start(false)"><svg class="i"><use href="#i-play"/></svg><span id="startLabel">Start migration</span></button>
           <button class="danger hidden" id="btnStop" onclick="stop()"><svg class="i"><use href="#i-stop"/></svg>Stop</button>
           <div class="menu">
@@ -492,10 +503,32 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
             <span class="spacer"></span>
             <label class="check">Parallel uploads <input type="number" id="optWorkers" value="4" min="1" max="16" style="width:72px"></label>
           </div>
+          <label class="organize hidden" id="organizeWrap"><span class="row" style="flex-wrap:nowrap; align-items:flex-start">
+            <input type="checkbox" id="optOrganize" onchange="scopeChanged()" style="margin-top:3px; accent-color:var(--accent)">
+            <span><b>Files are already on Nextcloud – just build the albums</b>
+            <span class="hint" style="display:block; margin:2px 0 0">Finds each album photo among the files already in your Nextcloud folder (by name and size), creates the albums and adds them. Nothing is uploaded; photos it can't find are listed in the report.</span></span></span></label>
           <div class="hint" style="margin-top:14px">Splitting into separate runs (e.g. library first, albums later)? Keep them in <b>this same migration</b> – it remembers what's uploaded, so nothing goes twice.</div>
+        </div>
+
+        <div class="card">
+          <h3><svg class="i"><use href="#i-clock"/></svg> Automatic sync <span class="spacer"></span>
+            <label class="switch" title="Turn automatic sync on or off"><input type="checkbox" id="schedOn"><span></span></label></h3>
+          <p class="sub">Keeps the destination up to date: on a schedule, uploads only photos added to Immich since the last sync (and adds new album photos). Uses the options above.</p>
+          <div class="row" style="gap:12px; align-items:flex-end">
+            <div><label class="f" style="margin-top:0">Run</label>
+              <select id="schedMode" style="width:auto"><option value="interval">Every…</option><option value="daily">Daily at…</option></select></div>
+            <div id="schedHoursWrap"><label class="f" style="margin-top:0">Interval</label>
+              <select id="schedHours" style="width:auto"><option value="1">1 hour</option><option value="3">3 hours</option><option value="6">6 hours</option><option value="12">12 hours</option><option value="24">24 hours</option></select></div>
+            <div id="schedTimeWrap" class="hidden"><label class="f" style="margin-top:0">Time (server)</label><input type="time" id="schedTime" value="03:00" style="width:auto"></div>
+            <label class="check" style="margin-bottom:9px"><input type="checkbox" id="schedIncr" checked> Only new photos (incremental)</label>
+            <span class="spacer"></span>
+            <button class="primary" onclick="saveSchedule()">Save schedule</button>
+          </div>
+          <div class="summary" id="schedInfo" style="margin:14px 0 0"></div>
         </div>
       </section>
 
+      <!-- schedule card is appended into setup below -->
       <!-- ACTIVITY -->
       <section id="tab-activity" class="hidden">
         <div class="toolbar">
@@ -591,11 +624,13 @@ const fmtBytes = b => { b = +b || 0; const u = ['B','KB','MB','GB','TB']; let i 
 const fmtDur = s => { if (s == null || !isFinite(s)) return '–'; s = Math.round(s); const d = Math.floor(s/86400), h = Math.floor(s%86400/3600), m = Math.floor(s%3600/60);
   return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : m ? `${m}m ${s%60}s` : `${s}s`; };
 const fmtTime = t => new Date(t * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false});
+const ago = t => { const s = Date.now() / 1000 - t; return s < 90 ? 'just now' : s < 3600 ? Math.round(s / 60) + 'm ago' : s < 86400 ? Math.round(s / 3600) + 'h ago' : Math.round(s / 86400) + 'd ago'; };
+const until = t => { const s = t - Date.now() / 1000; return s <= 60 ? 'any moment' : s < 3600 ? 'in ' + Math.round(s / 60) + 'm' : s < 86400 ? 'in ' + Math.round(s / 3600) + 'h' : 'in ' + Math.round(s / 86400) + 'd'; };
 const fmtDate = t => new Date(t * 1000).toLocaleString([], {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'});
 const DEST = { google: { name: 'Google Photos', icon: 'd-google' }, nextcloud: { name: 'Nextcloud', icon: 'd-nextcloud' } };
 const PHASE = { idle: ['Idle', ''], scanning: ['Scanning', 'run'], uploading: ['Uploading', 'run'], albums: ['Albums', 'run'], 'dry-run': ['Dry run', 'run'],
   finished: ['Complete', 'ok'], stopped: ['Stopped', 'warn'], quota: ['Daily limit', 'warn'], error: ['Error', 'err'] };
-const C = { done: 'var(--good)', existing: 'var(--info)', dup: 'var(--neutral)', skipped: 'var(--warn)', error: 'var(--crit)', pending: 'var(--line2)' };
+const C = { missing: 'var(--serious)', done: 'var(--good)', existing: 'var(--info)', dup: 'var(--neutral)', skipped: 'var(--warn)', error: 'var(--crit)', pending: 'var(--line2)' };
 
 let G = null, J = null, current = null, tab = 'overview', formJob = null, curCounts = { status: 'none' }, autoCounted = {}, jobAlbums = {};
 
@@ -619,7 +654,8 @@ function renderSidebar() {
   $('jobList').innerHTML = G.jobs.length ? G.jobs.map(j => {
     const ph = PHASE[j.phase] || [j.phase, ''];
     const pct = j.total ? Math.min(100, j.done / j.total * 100) : 0;
-    const status = j.running ? `${ph[0]} · ${pct.toFixed(0)}%` : j.total ? `${ph[0]} · ${n(j.done)}/${n(j.total)}` : (j.google_connected ? 'Ready' : 'Needs setup');
+    let status = j.running ? `${ph[0]} · ${pct.toFixed(0)}%` : j.total ? `${ph[0]} · ${n(j.done)}/${n(j.total)}` : (j.google_connected ? 'Ready' : 'Needs setup');
+    if (!j.running && j.schedule_on) status = `${j.last_sync ? 'Synced ' + ago(j.last_sync) : 'Auto sync on'}${j.next_run ? ' · next ' + until(j.next_run) : ''}`;
     return `<button class="job ${j.id === current ? 'active' : ''}" onclick="selectJob('${j.id}')">
       <svg class="dicon"><use href="#${DEST[j.dest]?.icon || 'd-google'}"/></svg>
       <span class="meta"><b>${esc(j.name)}</b><span>${esc(status)}${j.errors ? ` · ${n(j.errors)} errors` : ''}</span>
@@ -718,15 +754,31 @@ async function start(dry) {
   const sc = scope(), cnt = scopeCount(sc);
   const label = { all: 'all your photos', library: 'only photos not in albums', albums: 'albums only' }[sc];
   if (sc === 'albums' && jobAlbums[current]?.selected?.length === 0) return toast('Select at least one album', 'err');
-  if (!dry && !confirm(`Upload ${label}${cnt ? ` (${cnt.approx ? 'up to ' : ''}${n(cnt.v)} items)` : ''} to ${J.dest_label}?`)) return;
+  if (!dry && organizeOn() && !confirm(`Build ${cnt ? n(cnt.v) + ' photos into ' : ''}albums from files already on ${J.dest_label}? Nothing will be uploaded.`)) return;
+  if (!dry && !organizeOn() && !confirm(`Upload ${label}${cnt ? ` (${cnt.approx ? 'up to ' : ''}${n(cnt.v)} items)` : ''} to ${J.dest_label}?`)) return;
   const others = G.jobs.filter(x => x.running && x.id !== current && x.dest === 'google' && J.dest === 'google');
   if (!dry && others.length && !confirm(`${others.length} other Google migration(s) are running and share the same daily quota. Start anyway?`)) return;
   try {
     await api(JP('/start'), { method: 'POST', body: JSON.stringify({ dry_run: dry, scope: sc, include_archived: $('optArchived').checked,
-      recreate_albums: sc !== 'library' && $('optAlbums').checked, live_photos: J.dest === 'nextcloud' && $('optLive').checked, album_ids: sc === 'library' ? null : (jobAlbums[current]?.selected ?? null),
+      recreate_albums: sc !== 'library' && $('optAlbums').checked, live_photos: J.dest === 'nextcloud' && $('optLive').checked && !organizeOn(),
+      organize_only: organizeOn(), album_ids: sc === 'library' ? null : (jobAlbums[current]?.selected ?? null),
       workers: +$('optWorkers').value }) });
     toast(dry ? 'Dry run started' : 'Migration started', 'ok'); logState.reset(); showTab('overview'); refreshJob();
   } catch (e) { toast(e.message, 'err'); if (/connect|not set|immich/i.test(e.message)) showTab('setup'); }
+}
+const organizeOn = () => J?.dest === 'nextcloud' && scope() === 'albums' && $('optOrganize').checked;
+async function syncNow() {
+  try { await api(JP('/sync'), { method: 'POST' }); toast('Incremental sync started', 'ok'); logState.reset(); showTab('overview'); refreshJob(); }
+  catch (e) { toast(e.message, 'err'); }
+}
+function schedModeChanged() { const d = $('schedMode').value === 'daily'; $('schedTimeWrap').classList.toggle('hidden', !d); $('schedHoursWrap').classList.toggle('hidden', d); }
+$('schedMode').addEventListener('change', schedModeChanged);
+async function saveSchedule() {
+  try {
+    const r = await api(JP('/schedule'), { method: 'POST', body: JSON.stringify({ enabled: $('schedOn').checked, mode: $('schedMode').value,
+      hours: +$('schedHours').value, time: $('schedTime').value, incremental: $('schedIncr').checked }) });
+    toast($('schedOn').checked ? `Automatic sync on – next run ${until(r.next_run)}` : 'Automatic sync off', 'ok'); refreshGlobal(); refreshJob();
+  } catch (e) { toast(e.message, 'err'); }
 }
 async function stop() { await api(JP('/stop'), { method: 'POST' }); toast('Stopping after files in progress…'); }
 
@@ -791,6 +843,9 @@ function scopeChanged() {
   $('albumRow').classList.toggle('hidden', sc === 'library' || (sc === 'all' && !$('optAlbums').checked));
   if (sc === 'library') $('albumList').classList.add('hidden');
   $('albumRow').querySelector('button').textContent = sc === 'albums' ? 'Choose albums…' : 'Choose albums to recreate…';
+  $('organizeWrap').classList.toggle('hidden', !(J?.dest === 'nextcloud' && sc === 'albums'));
+  const org = organizeOn();
+  $('liveWrap').classList.toggle('hidden', J?.dest !== 'nextcloud' || org);
   renderCounts();
 }
 async function recount() { try { await api(JP('/count'), { method: 'POST' }); curCounts = { status: 'running' }; renderCounts(); } catch (e) { toast(e.message, 'err'); } }
@@ -806,7 +861,8 @@ function scopeCount(sc) {
 }
 function renderCounts() {
   const c = curCounts;
-  $('countStatus').innerHTML = c.status === 'running' ? `${icon('i-loader', 'i spin')} Counting Immich library…` : c.status === 'error' ? 'Count failed: ' + esc(c.error)
+  $('countStatus').title = c.status === 'error' ? c.error : '';
+  $('countStatus').innerHTML = c.status === 'running' ? `${icon('i-loader', 'i spin')} Counting Immich library…` : c.status === 'error' ? `<span style="color:var(--crit)">Count failed – check the Immich connection</span>`
     : c.status === 'done' ? 'Counted ' + fmtDate(c.at) : '';
   $('btnRecount').disabled = c.status === 'running';
   let sv = '';
@@ -844,7 +900,9 @@ function renderJob(j) {
     ncExample();
     const o = j.options || {}, sc0 = o.scope || (o.albums_only ? 'albums' : 'all');
     document.querySelector(`input[name=scope][value=${sc0}]`).checked = true;
-    $('optArchived').checked = !!o.include_archived; $('optLive').checked = o.live_photos !== false; $('optAlbums').checked = o.recreate_albums !== false; $('optWorkers').value = o.workers || 4;
+    $('optArchived').checked = !!o.include_archived; $('optLive').checked = o.live_photos !== false; $('optOrganize').checked = !!o.organize_only;
+    const sc = j.schedule; $('schedOn').checked = !!sc.enabled; $('schedMode').value = sc.mode || 'interval'; $('schedHours').value = String(sc.hours || 6);
+    $('schedTime').value = sc.time || '03:00'; $('schedIncr').checked = sc.incremental !== false; schedModeChanged(); $('optAlbums').checked = o.recreate_albums !== false; $('optWorkers').value = o.workers || 4;
     jobAlbums[j.id] ||= { loaded: false, selected: o.album_ids || null };
     $('albumSummary').textContent = jobAlbums[j.id].selected ? `${jobAlbums[j.id].selected.length} selected albums` : 'All albums';
     formJob = j.id; curCounts = j.counts; scopeChanged();
@@ -859,7 +917,18 @@ function renderJob(j) {
   $('destLock').textContent = j.has_progress ? 'Destination is locked because this migration already uploaded files. Create a new migration for another destination.' : 'Pick where your photos go.';
   $('gBox').classList.toggle('hidden', j.dest !== 'google'); $('ncBox').classList.toggle('hidden', j.dest !== 'nextcloud');
   $('recreateLabel').textContent = j.dest === 'nextcloud' ? 'Create Nextcloud Photos albums' : 'Recreate albums in Google Photos';
-  $('liveWrap').classList.toggle('hidden', j.dest !== 'nextcloud');
+  $('liveWrap').classList.toggle('hidden', j.dest !== 'nextcloud' || organizeOn());
+  $('organizeWrap').classList.toggle('hidden', !(j.dest === 'nextcloud' && scope() === 'albums'));
+  const sc = j.schedule;
+  $('autoChip').classList.toggle('hidden', !sc.enabled);
+  $('autoChip').innerHTML = sc.enabled ? `${icon('i-clock')} Auto · ${sc.mode === 'daily' ? 'daily ' + sc.time : 'every ' + sc.hours + 'h'}${j.next_run && !m.running ? ' · next ' + until(j.next_run) : ''}` : '';
+  $('btnSync').classList.toggle('hidden', m.running || !j.last_sync);
+  $('schedInfo').innerHTML = [
+    `<span>Last successful sync <b>${j.last_sync ? fmtDate(j.last_sync) + ' (' + ago(j.last_sync) + ')' : 'never'}</b></span>`,
+    sc.enabled && j.next_run ? `<span>Next run <b>${fmtDate(j.next_run)} (${until(j.next_run)})</b></span>` : '<span>Automatic sync is <b>off</b></span>',
+    j.sched_error ? `<span style="color:var(--crit)">Last scheduled run couldn't start: ${esc(j.sched_error)}</span>` : '',
+    !j.last_sync ? '<span>The first run is a full migration; later runs only pick up new photos.</span>' : ''].join('');
+  if (organizeOn()) $('startLabel').textContent = 'Build albums';
   if (j.dest === 'google') {
     $('gNeedsClient').classList.toggle('hidden', !!g.client_secret);
     $('gAccount').classList.toggle('hidden', !j.google_connected); $('gEmail').textContent = j.google_email || 'Google account connected';
@@ -897,8 +966,10 @@ function renderOverview(j) {
 
   // stage
   const ph = PHASE[m.phase] || [m.phase];
-  const titles = { idle: 'Ready to start', scanning: 'Scanning your Immich library', uploading: `Uploading to ${DEST[j.dest].name}`, albums: 'Building albums',
-    'dry-run': 'Dry run', finished: m.dry_run ? 'Dry run complete' : 'Migration complete', stopped: 'Stopped – ready to resume', quota: 'Paused – Google daily limit', error: 'Stopped by an error' };
+  const incr = m.kind === 'incremental', org = m.plan?.organize;
+  const titles = { idle: 'Ready to start', scanning: incr ? 'Looking for new photos' : 'Scanning your Immich library',
+    uploading: org ? 'Matching album photos' : incr ? `Syncing new photos to ${DEST[j.dest].name}` : `Uploading to ${DEST[j.dest].name}`, albums: 'Building albums',
+    'dry-run': 'Dry run', finished: m.dry_run ? 'Dry run complete' : org ? 'Albums built' : incr ? (m.total ? 'Sync complete' : 'Up to date – no new photos') : 'Migration complete', stopped: 'Stopped – ready to resume', quota: 'Paused – Google daily limit', error: 'Stopped by an error' };
   $('stageTitle').innerHTML = (m.running ? icon('i-loader', 'i spin') : m.phase === 'finished' ? `<span style="color:var(--good)">${icon('i-check')}</span>` :
     ['error'].includes(m.phase) ? `<span style="color:var(--crit)">${icon('i-alert')}</span>` : '') + esc(titles[m.phase] || ph[0]);
   const processed = (m.done_run || 0) + (m.existing_run || 0) + (m.errors_run || 0);
@@ -934,7 +1005,12 @@ function renderOverview(j) {
   const p = m.plan;
   if (m.dry_run && p && !(m.running && m.phase === 'scanning')) {
     const destName = DEST[p.dest || j.dest].name, checking = m.running && !p.checked_dest && p.dest === 'nextcloud';
-    const tiles = [
+    const tiles = p.organize ? [
+      ['Album photos', n(p.in_scope), 'in the selected albums', null],
+      ['Found on Nextcloud', n(p.existing), 'will be added to albums', C.existing],
+      ['Not found', n(p.missing), 'not uploaded – see Report', C.missing],
+      ['Done in earlier runs', n(p.done_before), 'already handled', null],
+    ] : [
       ['In scope', n(p.in_scope ?? (p.todo + p.done_before + p.dups + p.skipped)), 'photos & videos', null],
       [`Already on ${destName}`, p.checked_dest ? n(p.existing) : '–', p.checked_dest ? fmtBytes(p.existing_bytes) + ' · will be skipped'
         : p.dest === 'google' ? "Google can't be checked" : checking ? 'checking…' : 'connect Nextcloud to check', C.existing],
@@ -1036,7 +1112,7 @@ async function loadReport() {
   $('dlCsv').href = JP('/report.csv'); $('dlErrCsv').href = JP('/report.csv?status=error,skipped');
   const by = Object.fromEntries(r.by_status.map(x => [x.status, x]));
   const total = Math.max(J?.migration.total || 0, r.by_status.reduce((t, x) => t + x.n, 0));
-  const segs = [['done', 'Uploaded'], ['existing', 'Already there'], ['dup', 'Duplicates'], ['skipped', 'Skipped'], ['error', 'Errors']];
+  const segs = [['done', 'Uploaded'], ['existing', 'Already there'], ['dup', 'Duplicates'], ['skipped', 'Skipped'], ['missing', 'Not found'], ['error', 'Errors']];
   const counted = segs.reduce((t, [k]) => t + (by[k]?.n || 0), 0), pending = Math.max(0, total - counted);
   const all = [...segs.map(([k, l]) => [k, l, by[k]?.n || 0]), ['pending', 'Not yet processed', pending]].filter(x => x[2] > 0);
   $('outcomeSub').textContent = total ? `${n(total)} files in scope of the latest run · ${fmtBytes(by.done?.bytes || 0)} uploaded in total` : 'Nothing processed yet.';
@@ -1057,16 +1133,18 @@ async function loadReport() {
 
   // errors
   $('errGroups').innerHTML = r.errors.length ? `<table><tr><th>Type</th><th>Cause</th><th class="num">Files</th><th>Examples</th></tr>` + r.errors.map(e =>
-    `<tr><td><span class="pill ${e.status === 'error' ? 'err' : 'warn'}">${e.status === 'error' ? 'Error' : 'Skipped'}</span></td><td>${esc(e.error || '–')}</td>
+    `<tr><td><span class="pill ${e.status === 'error' ? 'err' : 'warn'}">${{ error: 'Error', skipped: 'Skipped', missing: 'Not found' }[e.status]}</span></td><td>${esc(e.error || '–')}</td>
      <td class="num">${n(e.n)}</td><td style="color:var(--text3)">${e.samples.map(esc).join(', ')}</td></tr>`).join('') + '</table>'
     : `<div class="empty" style="color:var(--good)">${icon('i-check')} No problems.</div>`;
 
   // runs
   const oc = { finished: 'ok', running: 'run', stopped: 'warn', quota: 'warn', error: 'err', interrupted: 'warn' };
   const scopeName = { all: 'All photos', albums: 'Albums', library: 'Not in albums' };
-  $('runsTable').innerHTML = r.runs.length ? `<tr><th>#</th><th>Started</th><th>Duration</th><th>Outcome</th><th>Scope</th><th class="num">Uploaded</th>
+  const kindName = { full: 'Full', incremental: 'Incremental', dry: 'Dry run' };
+  $('runsTable').innerHTML = r.runs.length ? `<tr><th>#</th><th>Started</th><th>Type</th><th>Duration</th><th>Outcome</th><th>Scope</th><th class="num">Uploaded</th>
       <th class="num">Already there</th><th class="num">Dups</th><th class="num">Skipped</th><th class="num">Errors</th><th class="num">Data</th></tr>` +
-    r.runs.map(x => `<tr><td>${x.id}</td><td>${fmtDate(x.started)}${x.dry ? ' <span class="pill plain">dry run</span>' : ''}</td>
+    r.runs.map(x => `<tr><td>${x.id}</td><td>${fmtDate(x.started)}</td>
+      <td>${kindName[x.kind] || (x.dry ? 'Dry run' : 'Full')}${x.trigger === 'schedule' ? ` <span class="pill plain" title="Started by the schedule">${icon('i-clock')}auto</span>` : ''}</td>
       <td>${fmtDur((x.finished || Date.now() / 1000) - x.started)}</td>
       <td><span class="pill ${oc[x.outcome] || ''}" title="${esc(x.message || '')}">${esc((PHASE[x.outcome] || [x.outcome])[0])}</span></td><td>${scopeName[x.scope] || x.scope}</td>
       <td class="num">${n(x.uploaded)}</td><td class="num">${n(x.existing)}</td><td class="num">${n(x.dups)}</td><td class="num">${n(x.skipped)}</td>

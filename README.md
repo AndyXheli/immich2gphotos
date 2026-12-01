@@ -18,6 +18,12 @@ A self-hosted web app that copies your Immich library – photos, videos, albums
 5. **Live Photos**: with *Include Live Photo videos* on, the video half of each Live Photo is saved next to the photo with the same name (`IMG_1234.HEIC` + `IMG_1234.MOV`). The app then links each pair with Nextcloud's `metadata-files-live-photo` property (Nextcloud 28+, the same link the Nextcloud mobile apps set), so the Files and Photos apps show one Live Photo and hide the separate video. Memories pairs them too. Google Photos can't pair them over its API, so Google migrations upload the still only.
 6. Large uploads: if Nextcloud is behind a reverse proxy, allow large request bodies (Nginx Proxy Manager: `client_max_body_size 0;`). Files over 100 MB are sent in 50 MB chunks.
 
+## Keeping it in sync (incremental)
+Each migration has an **Automatic sync** card (Setup tab): every N hours or daily at a set time. After the first full run, scheduled runs only ask Immich for items added or changed since the last successful sync, so they're quick. Files that failed earlier are retried, and new album photos are added. **Sync now** runs one immediately. The run history marks each run as full or incremental, and whether the schedule started it. Daily times use the container's timezone (`TZ`).
+
+## Albums for files that are already on Nextcloud
+Choose **Albums only** and tick **Files are already on Nextcloud – just build the albums**. The app indexes every file under the Nextcloud folder you set, matches each album photo by name and size (or, if the name differs, by a unique file size with the same extension), then creates Nextcloud Photos albums and adds the matches. Nothing is uploaded; photos it can't find are listed under **Report → Problems** as *Not found*. Run a **Dry run** first to see how many will match. (Google Photos can't do this: its API only lets apps add photos they uploaded themselves to albums.)
+
 ## Google Photos setup
 
 ### 1. Google Cloud (one-time)

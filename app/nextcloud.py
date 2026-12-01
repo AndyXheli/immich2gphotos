@@ -241,6 +241,25 @@ class Nextcloud:
                 pass
             raise
 
+    # ----------------------------------------------------------------- index of existing files (organize mode)
+    def build_index(self, progress=None):
+        """Walk every folder under the configured folder and index files by (name, size) and size."""
+        idx = FileIndex()
+        queue, n = [self.folder], 0
+        while queue:
+            d = queue.pop()
+            n += 1
+            if progress and (n == 1 or n % 25 == 0):
+                progress(n, idx.count)
+            for name, size in self._listing(d).items():
+                rel = f"{d}/{name}" if d else name
+                if size == -1:
+                    queue.append(rel)
+                else:
+                    idx.add(name, size, rel)
+        idx.folders = n
+        return idx
+
     # ----------------------------------------------------------------- live photos (Nextcloud 28+)
     @staticmethod
     def _numeric_id(v):
@@ -311,3 +330,31 @@ class Nextcloud:
                 failed += 1
         if failed:
             raise RuntimeError(f"{failed} file(s) couldn't be added to album '{album}'")
+
+
+class FileIndex:
+    """Lookup of files already on Nextcloud: exact name+size first, then a unique size with the same extension."""
+
+    def __init__(self):
+        self.by_name_size, self.by_size, self.by_name = {}, collections.defaultdict(list), collections.defaultdict(list)
+        self.count = self.folders = 0
+
+    def add(self, name, size, rel):
+        self.count += 1
+        self.by_name_size.setdefault((name.lower(), size), rel)
+        self.by_size[size].append(rel)
+        self.by_name[name.lower()].append(rel)
+
+    def match(self, a):
+        name = (a.get("originalFileName") or "").lower()
+        size = (a.get("exifInfo") or {}).get("fileSizeInByte")
+        if size and (name, size) in self.by_name_size:
+            return self.by_name_size[(name, size)], "name+size"
+        if size:
+            ext = os.path.splitext(name)[1]
+            same = [p for p in self.by_size.get(size, []) if os.path.splitext(p)[1].lower() == ext]
+            if len(same) == 1:
+                return same[0], "size"
+        if not size and len(self.by_name.get(name, [])) == 1:
+            return self.by_name[name][0], "name"
+        return None, None

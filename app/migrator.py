@@ -83,6 +83,14 @@ class State:
             CREATE TABLE IF NOT EXISTS live_links(
                 motion_id TEXT PRIMARY KEY, still_id TEXT, linked INTEGER DEFAULT 0, error TEXT);
         """)
+        try:
+            self.db.execute("ALTER TABLE runs ADD COLUMN kind TEXT")
+        except sqlite3.OperationalError:
+            pass
+        try:
+            self.db.execute("ALTER TABLE runs ADD COLUMN trigger TEXT")
+        except sqlite3.OperationalError:
+            pass
         for col, typ in (("type", "TEXT"), ("size", "INTEGER"), ("taken", "TEXT"), ("run_id", "INTEGER")):
             try:
                 self.db.execute(f"ALTER TABLE assets ADD COLUMN {col} {typ}")
@@ -128,9 +136,12 @@ class State:
     def stats(self):
         return dict(self.q("SELECT status, COUNT(*) FROM assets GROUP BY status"))
 
+    def error_ids(self, limit=2000):
+        return [r[0] for r in self.q("SELECT immich_id FROM assets WHERE status='error' LIMIT ?", limit)]
+
     def errors(self, limit=200):
         return [{"id": i, "file": f, "error": e, "status": st} for i, f, e, st in self.q(
-            "SELECT immich_id, filename, error, status FROM assets WHERE status IN ('error','skipped') "
+            "SELECT immich_id, filename, error, status FROM assets WHERE status IN ('error','skipped','missing') "
             "ORDER BY updated DESC LIMIT ?", limit)]
 
     # --- events
@@ -160,10 +171,10 @@ class State:
         return list(reversed(self.qd(sql, *args)))
 
     # --- runs
-    def run_start(self, scope, dest, dry):
+    def run_start(self, scope, dest, dry, kind="full", trigger="manual"):
         with self.lock:
-            cur = self.db.execute("INSERT INTO runs(started, scope, dest, dry, outcome) VALUES(?,?,?,?,?)",
-                                  (time.time(), scope, dest, int(bool(dry)), "running"))
+            cur = self.db.execute("INSERT INTO runs(started, scope, dest, dry, outcome, kind, trigger) VALUES(?,?,?,?,?,?,?)",
+                                  (time.time(), scope, dest, int(bool(dry)), "running", kind, trigger))
             self.db.commit()
             return cur.lastrowid
 
@@ -187,7 +198,7 @@ class State:
         by_year = self.qd("""SELECT COALESCE(substr(taken,1,4),'?') year, status, COUNT(*) n
                              FROM assets GROUP BY 1, 2 ORDER BY 1""")
         err_rows = self.qd("""SELECT status, COALESCE(error,'') error, COUNT(*) n, GROUP_CONCAT(filename, '|') files
-                              FROM assets WHERE status IN ('error','skipped') GROUP BY status, substr(error,1,140)
+                              FROM assets WHERE status IN ('error','skipped','missing') GROUP BY status, substr(error,1,140)
                               ORDER BY n DESC LIMIT 30""")
         for e in err_rows:
             e["samples"] = (e.pop("files") or "").split("|")[:5]
@@ -303,11 +314,14 @@ SCOPE_NAMES = {"all": "Everything (library + albums)", "library": "Library only 
                "albums": "Albums only"}
 
 
-def read_library(immich, include_archived, log=lambda *a, **k: None):
+def read_library(immich, include_archived, log=lambda *a, **k: None, since=None):
     assets, seen = [], set()
-    queries = [{"withExif": True}]
+    base = {"withExif": True}
+    if since:
+        base["updatedAfter"] = since       # incremental: only items added or changed since the last sync
+    queries = [dict(base)]
     if include_archived:
-        queries.append({"withExif": True, "visibility": "archive"})
+        queries.append({**base, "visibility": "archive"})
     for qx in queries:
         try:
             for a in immich.search(qx):
@@ -453,7 +467,8 @@ class Migrator:
                        "done_run": 0, "existing_run": 0, "dup_run": 0, "skipped_run": 0, "errors_run": 0,
                        "bytes": 0, "workers": {}, "started": None, "finished": None, "message": "",
                        "dry_run": False, "albums_total": 0, "albums_done": 0, "last_error": None,
-                       "scope": None, "dest": None, "library": None, "plan": None}
+                       "scope": None, "dest": None, "library": None, "plan": None,
+                       "kind": None, "trigger": None, "since": None}
         self.rate.clear()
 
     def set(self, **kw):
@@ -512,10 +527,14 @@ class Migrator:
             raise RuntimeError("A migration is already running")
         self.stop_event.clear()
         self._limits = None if opts.get("dest") == "nextcloud" else (MAX_PHOTO, MAX_VIDEO)
+        self._organize = bool(opts.get("organize_only")) and opts.get("dest") == "nextcloud"
         self._reset_status("scanning")
         scope = opts.get("scope") or ("albums" if opts.get("albums_only") else "all")
-        self.run_id = self.state.run_start(scope, opts.get("dest", "google"), opts.get("dry_run"))
-        self.set(started=time.time(), dry_run=bool(opts.get("dry_run")), scope=scope, dest=opts.get("dest", "google"))
+        kind = "dry" if opts.get("dry_run") else ("incremental" if opts.get("since") else "full")
+        trigger = opts.get("trigger", "manual")
+        self.run_id = self.state.run_start(scope, opts.get("dest", "google"), opts.get("dry_run"), kind, trigger)
+        self.set(started=time.time(), dry_run=bool(opts.get("dry_run")), scope=scope, dest=opts.get("dest", "google"),
+                 kind=kind, trigger=trigger, since=opts.get("since"))
         self.thread = threading.Thread(target=self._run, args=(immich, gp, opts), daemon=True)
         self.thread.start()
 
@@ -527,7 +546,10 @@ class Migrator:
     # --- run
     def _run(self, immich, gp, opts):
         dest_name = "Nextcloud" if opts.get("dest") == "nextcloud" else "Google Photos"
-        self.log(f"{'Dry run' if opts.get('dry_run') else 'Migration'} started → {dest_name}"
+        label = {"dry": "Dry run", "incremental": "Incremental sync", "full": "Migration"}[self.status["kind"]]
+        if self.status["trigger"] == "schedule":
+            label = "Scheduled " + label[0].lower() + label[1:]
+        self.log(f"{label} started → {dest_name}"
                  f"{' (' + gp.label() + ')' if gp is not None and hasattr(gp, 'label') else ''}")
         try:
             self._scan_and_migrate(immich, gp, opts)
@@ -555,6 +577,12 @@ class Migrator:
                      f"already there {s['existing_run']}, duplicates {s['dup_run']}, skipped {s['skipped_run']}, "
                      f"errors {s['errors_run']}, {_fmt_size(s['bytes'])} sent",
                      "error" if s["phase"] == "error" else "info")
+            hook = getattr(self, "on_finish", None)
+            if hook:
+                try:
+                    hook(dict(s))
+                except Exception:
+                    pass
             self.state.run_update(self.run_id, finished=s["finished"], outcome=s["phase"], message=s["message"],
                                   total=s["total"], queued=s["queued"], uploaded=s["done_run"],
                                   existing=s["existing_run"], dups=s["dup_run"], skipped=s["skipped_run"],
@@ -594,18 +622,36 @@ class Migrator:
         if scope == "albums":
             assets = list(album_assets.values())
         else:
-            self.stage("Reading library from Immich")
-            assets = read_library(immich, include_archived, lambda m, lvl="info": self.log(m, lvl, "scan"))
+            since = opts.get("since")
+            if since:
+                self.stage("Looking for new photos in Immich")
+                self.log(f"Incremental: looking for photos added or changed since {since[:16].replace('T', ' ')} UTC", cat="scan")
+            else:
+                self.stage("Reading library from Immich")
+            assets = read_library(immich, include_archived, lambda m, lvl="info": self.log(m, lvl, "scan"), since=since)
+            if since:
+                retry = [i for i in self.state.error_ids() if i not in {a["id"] for a in assets}]
+                for iid in retry:
+                    try:
+                        assets.append(immich.get(f"/assets/{iid}"))
+                    except Exception:
+                        pass
+                if retry:
+                    self.log(f"Retrying {len(retry)} file(s) that failed in earlier runs", cat="scan")
             lib_count = len([a for a in assets if wanted(a, include_archived)])
+            if since:
+                self.log(f"Found {lib_count} new or changed item(s)", cat="scan")
             try:
                 st = immich.get("/assets/statistics")
                 library = {"immich_images": st.get("images"), "immich_videos": st.get("videos"),
                            "immich_total": st.get("total")}
                 read_all = len([a for a in assets if wanted(a, True)])
-                if include_archived and st.get("total") and read_all < st["total"] * 0.99:
+                if since:
+                    pass   # incremental reads only new items - nothing to compare
+                elif include_archived and st.get("total") and read_all < st["total"] * 0.99:
                     self.log(f"Immich reports {st['total']} items but only {read_all} were read - some may be missed",
                              "warn", "scan")
-                else:
+                elif not since:
                     self.log(f"Immich reports {st.get('images')} photos and {st.get('videos')} videos", cat="scan")
             except Exception:
                 pass
@@ -618,6 +664,8 @@ class Migrator:
             elif recreate_albums:
                 have = {a["id"] for a in assets}
                 extra = [a for i, a in album_assets.items() if i not in have]
+                if since:   # incremental: only album photos that still need handling
+                    extra = [a for a in extra if self.state.asset_status(a["id"]) not in ("done", "dup", "skipped", "existing")]
                 if extra:
                     self.log(f"Including {len(extra)} photos shared into your albums by other users", cat="scan")
                 assets += extra
@@ -695,6 +743,9 @@ class Migrator:
                 "skipped": skipped, "bytes": planned_bytes, "existing": 0, "existing_bytes": 0, "unchecked": 0,
                 "checked_dest": False, "dest": self.status["dest"]}
         self.set(queued=len(todo), plan=plan, phase="dry-run" if dry else "uploading")
+
+        if self._organize:
+            return self._organize_existing(gp, todo, plan, dry)
 
         if dry:
             existing_fn = getattr(gp, "existing", None) if gp is not None else None
@@ -873,6 +924,40 @@ class Migrator:
             raise QuotaExhausted("daily quota")
 
     _opt_workers = 4
+    _organize = False
+
+    def _organize_existing(self, gp, todo, plan, dry):
+        """Albums from files already on the destination: match, record, never upload."""
+        if gp is None or not hasattr(gp, "build_index"):
+            raise DestinationFatal("Organizing existing files needs a connected Nextcloud destination")
+        self.stage("Indexing files on Nextcloud")
+        idx = gp.build_index(lambda f, c: self.stage(f"Indexing files on Nextcloud ({f:,} folders, {c:,} files)"))
+        self.log(f"Indexed {idx.count:,} files in {idx.folders:,} folders under /{gp.folder}", cat="scan")
+        self.stage("Matching album photos to files on Nextcloud")
+        matched = missing = by_size = 0
+        for a in todo:
+            path, how = idx.match(a)
+            name = a.get("originalFileName")
+            if path:
+                matched += 1
+                by_size += how == "size"
+                if not dry:
+                    self.state.mark(a, "existing", gp_id=path, run_id=self.run_id)
+                    self.inc("existing_run")
+                self.log(f"Found {name} at {path}" + (" (matched by size)" if how == "size" else ""), "debug", "scan", name)
+            else:
+                missing += 1
+                if not dry:
+                    self.state.mark(a, "missing", error="Not found on Nextcloud - no file with the same name and size",
+                                    run_id=self.run_id)
+                self.log(f"Not found on Nextcloud: {name}", "debug", "scan", name)
+        plan.update(existing=matched, missing=missing, todo=0, bytes=0, checked_dest=True, organize=True)
+        self.set(plan=plan)
+        self.log(f"Matched {matched:,} album photos to existing files"
+                 + (f" ({by_size:,} by size because the name differs)" if by_size else "")
+                 + (f"; {missing:,} not found on Nextcloud - they won't be uploaded" if missing else ""),
+                 "warn" if missing else "info", "scan")
+        self.stage("")
     _limits = (MAX_PHOTO, MAX_VIDEO)
 
     def _add_safely(self, gp, album_id, chunk):

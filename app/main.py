@@ -1,6 +1,7 @@
 """immich2gphotos web app - FastAPI backend (multiple migration jobs)."""
 
 import base64
+import datetime
 import re
 import hashlib
 import json
@@ -159,6 +160,8 @@ class Job:
         return {"id": self.id, "name": c.get("name", "Migration"), "created": c.get("created", 0),
                 "immich_url": c.get("immich_url", ""), "google_email": c.get("google_email", ""),
                 "dest": self.dest, "dest_label": self.dest_label(),
+                "schedule_on": bool((c.get("schedule") or {}).get("enabled")), "next_run": c.get("next_run"),
+                "last_sync": c.get("last_sync"),
                 "google_connected": self.dest_connected(),
                 "phase": m["phase"], "running": m["running"], "total": m["total"],
                 "done": st.get("done", 0) + st.get("dup", 0) + st.get("skipped", 0),
@@ -422,6 +425,9 @@ def job_state(jid: str):
                           "layout": c.get("nc_layout", "year/month"), "verify_tls": c.get("nc_verify_tls", True),
                           "ok": bool(c.get("nc_ok")), "info": c.get("nc_info", {}), "layouts": LAYOUTS},
             "options": c.get("options", {}),
+            "schedule": c.get("schedule") or {"enabled": False, "mode": "interval", "hours": 6, "time": "03:00", "incremental": True},
+            "next_run": c.get("next_run") if (c.get("schedule") or {}).get("enabled") else None,
+            "last_sync": c.get("last_sync"), "sched_error": c.get("sched_error", ""),
             "counts": job.counts,
             "migration": job.migrator.snapshot()}
 
@@ -554,34 +560,135 @@ def google_disconnect(jid: str):
     return {"ok": True}
 
 
-@app.post("/api/jobs/{jid}/start")
-async def start(jid: str, request: Request):
-    job, opts = get_job(jid), await request.json()
+OPTION_KEYS = ("scope", "include_archived", "recreate_albums", "album_ids", "workers", "live_photos", "organize_only")
+
+
+class LaunchError(Exception):
+    def __init__(self, status, msg):
+        super().__init__(msg)
+        self.status = status
+
+
+def launch(job, opts, trigger="manual"):
+    """Start a run for a job. Raises LaunchError with an HTTP-ish status on problems."""
     immich = job.immich()
     gp = None
-    opts["dest"] = job.dest
+    opts = dict(opts)
+    opts["dest"], opts["trigger"] = job.dest, trigger
     if opts.get("dry_run") and job.dest == "nextcloud" and job.cfg.get("nc_ok"):
         gp = job.nextcloud()          # read-only: lets the dry run check what's already on Nextcloud
     if not opts.get("dry_run"):
         if job.dest == "nextcloud":
             if not job.cfg.get("nc_ok"):
-                raise HTTPException(400, "Connect Nextcloud for this migration first (Save & test)")
+                raise LaunchError(400, "Connect Nextcloud for this migration first (Save & test)")
             gp = job.nextcloud()
         else:
             creds = job.creds()
             if not creds:
-                raise HTTPException(400, "Connect a Google account to this migration first")
+                raise LaunchError(400, "Connect a Google account to this migration first")
             gp = GPhotos(creds, on_refresh=job.save_creds)
-    job.update(options={k: opts.get(k) for k in
-                        ("scope", "include_archived", "recreate_albums", "album_ids", "workers", "live_photos")})
     if opts.get("scope") == "albums" and not opts.get("album_ids") and opts.get("album_ids") is not None:
-        raise HTTPException(400, "Select at least one album")
+        raise LaunchError(400, "Select at least one album")
+    if opts.get("organize_only"):
+        if job.dest != "nextcloud" or opts.get("scope") != "albums":
+            opts["organize_only"] = False
+        else:
+            opts.update(live_photos=False, recreate_albums=True)
     job.migrator._opt_workers = int(opts.get("workers") or 4)
+    job.migrator.on_finish = lambda st: on_run_finished(job, st)
     try:
         job.migrator.start(immich, gp, opts)
     except RuntimeError as e:
-        raise HTTPException(409, str(e))
+        raise LaunchError(409, str(e))
+
+
+def on_run_finished(job, st):
+    """Advance the incremental sync point after a successful real run."""
+    if st.get("phase") == "finished" and not st.get("dry_run") and st.get("started"):
+        job.update(last_sync=st["started"], sched_error="")
+
+
+def incremental_opts(job, trigger):
+    c = job.cfg
+    opts = dict(c.get("options") or {"scope": "all"})
+    opts.pop("organize_only", None)
+    if c.get("last_sync") and (c.get("schedule") or {}).get("incremental", True):
+        since = c["last_sync"] - 600              # 10-minute overlap; already-done files are skipped anyway
+        opts["since"] = datetime.datetime.fromtimestamp(since, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    return opts
+
+
+@app.post("/api/jobs/{jid}/start")
+async def start(jid: str, request: Request):
+    job, opts = get_job(jid), await request.json()
+    job.update(options={k: opts.get(k) for k in OPTION_KEYS})
+    try:
+        launch(job, opts)
+    except LaunchError as e:
+        raise HTTPException(e.status, str(e))
     return {"ok": True}
+
+
+@app.post("/api/jobs/{jid}/sync")
+def sync_now(jid: str):
+    job = get_job(jid)
+    try:
+        launch(job, incremental_opts(job, "manual"))
+    except LaunchError as e:
+        raise HTTPException(e.status, str(e))
+    return {"ok": True}
+
+
+# ----------------------------------------------------------------------------- scheduler
+def next_run_after(sched, t):
+    if not sched or not sched.get("enabled"):
+        return None
+    if sched.get("mode") == "daily":
+        hh, mm = (int(x) for x in (sched.get("time") or "03:00").split(":"))
+        d = datetime.datetime.fromtimestamp(t).replace(hour=hh, minute=mm, second=0, microsecond=0)
+        if d.timestamp() <= t:
+            d += datetime.timedelta(days=1)
+        return d.timestamp()
+    return t + max(1, int(sched.get("hours") or 6)) * 3600
+
+
+@app.post("/api/jobs/{jid}/schedule")
+async def set_schedule(jid: str, request: Request):
+    job, body = get_job(jid), await request.json()
+    mode = "daily" if body.get("mode") == "daily" else "interval"
+    t = (body.get("time") or "03:00").strip()
+    if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", t):
+        raise HTTPException(400, "Time must be HH:MM (24-hour)")
+    sched = {"enabled": bool(body.get("enabled")), "mode": mode,
+             "hours": max(1, min(168, int(body.get("hours") or 6))), "time": t,
+             "incremental": body.get("incremental", True) is not False}
+    job.update(schedule=sched, next_run=next_run_after(sched, time.time()), sched_error="")
+    return {"ok": True, "next_run": job.cfg.get("next_run")}
+
+
+def scheduler_loop():
+    while True:
+        time.sleep(20)
+        now = time.time()
+        for job in list(JOBS.values()):
+            try:
+                c = job.cfg
+                sched = c.get("schedule") or {}
+                if not sched.get("enabled") or not c.get("next_run") or now < c["next_run"]:
+                    continue
+                job.update(next_run=next_run_after(sched, now))
+                if job.migrator.running:
+                    continue
+                launch(job, incremental_opts(job, "schedule"), trigger="schedule")
+            except Exception as e:  # noqa
+                job.update(sched_error=str(e)[:300])
+                try:
+                    job.migrator.log(f"Scheduled sync couldn't start: {e}", "error", "schedule")
+                except Exception:
+                    pass
+
+
+threading.Thread(target=scheduler_loop, daemon=True, name="scheduler").start()
 
 
 @app.post("/api/jobs/{jid}/stop")
