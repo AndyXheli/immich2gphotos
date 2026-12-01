@@ -560,6 +560,8 @@ async def start(jid: str, request: Request):
     immich = job.immich()
     gp = None
     opts["dest"] = job.dest
+    if opts.get("dry_run") and job.dest == "nextcloud" and job.cfg.get("nc_ok"):
+        gp = job.nextcloud()          # read-only: lets the dry run check what's already on Nextcloud
     if not opts.get("dry_run"):
         if job.dest == "nextcloud":
             if not job.cfg.get("nc_ok"):

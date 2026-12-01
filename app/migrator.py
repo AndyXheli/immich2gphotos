@@ -657,11 +657,49 @@ class Migrator:
             planned_bytes += size
             todo.append(a)
 
-        plan = {"todo": len(todo), "done_before": already, "dups": dups + len(later_dups), "skipped": skipped,
-                "bytes": planned_bytes}
+        plan = {"in_scope": len(assets), "todo": len(todo), "done_before": already, "dups": dups + len(later_dups),
+                "skipped": skipped, "bytes": planned_bytes, "existing": 0, "existing_bytes": 0, "unchecked": 0,
+                "checked_dest": False, "dest": self.status["dest"]}
         self.set(queued=len(todo), plan=plan, phase="dry-run" if dry else "uploading")
-        self.log(f"Plan: {len(todo)} to upload ({_fmt_size(planned_bytes)}), {already} done in earlier runs, "
-                 f"{plan['dups']} duplicates, {skipped} too large", cat="scan")
+
+        if dry:
+            existing_fn = getattr(gp, "existing", None) if gp is not None else None
+            if existing_fn and todo:
+                ex = ex_bytes = unchecked = 0
+                for i, a in enumerate(todo, 1):
+                    if self.stop_event.is_set():
+                        raise Stopped()
+                    if i == 1 or i % 100 == 0:
+                        self.stage(f"Checking Nextcloud for files already there ({i:,}/{len(todo):,})")
+                    size = (a.get("exifInfo") or {}).get("fileSizeInByte")
+                    if not size:
+                        unchecked += 1
+                        continue
+                    try:
+                        found = existing_fn(a)
+                    except DestinationFatal:
+                        raise
+                    except Exception as e:  # noqa
+                        self.log(f"Couldn't check {a.get('originalFileName')}: {e}", "warn", "scan")
+                        unchecked += 1
+                        continue
+                    if found:
+                        ex += 1
+                        ex_bytes += size
+                        self.log(f"Already on Nextcloud: {found}", "debug", "scan", a.get("originalFileName"))
+                plan.update(existing=ex, existing_bytes=ex_bytes, unchecked=unchecked, checked_dest=True,
+                            todo=len(todo) - ex, bytes=planned_bytes - ex_bytes)
+                self.set(plan=plan)
+                self.log(f"Dry run: {ex:,} already on Nextcloud ({_fmt_size(ex_bytes)}) - "
+                         f"{len(todo) - ex:,} would be uploaded ({_fmt_size(planned_bytes - ex_bytes)})"
+                         + (f"; {unchecked:,} couldn't be checked in advance (no size in Immich)" if unchecked else ""),
+                         cat="scan")
+            elif self.status["dest"] == "google":
+                self.log("Google Photos doesn't let apps see photos they didn't upload, so existing photos "
+                         "can't be checked in a dry run", "info", "scan")
+        self.log(f"Plan: {plan['todo']:,} to upload ({_fmt_size(plan['bytes'])}), {already:,} done in earlier runs, "
+                 + (f"{plan['existing']:,} already on Nextcloud, " if plan["checked_dest"] else "")
+                 + f"{plan['dups']:,} duplicates, {skipped:,} too large", cat="scan")
         if dry or not todo:
             self.stage("")
             return

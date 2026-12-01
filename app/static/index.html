@@ -396,6 +396,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
             </div>
           </div>
         </div>
+        <div id="dryCard"></div>
         <div class="kpis" id="kpis"></div>
         <div id="lastError"></div>
         <div class="grid2">
@@ -924,6 +925,27 @@ function renderOverview(j) {
   if (m.plan) parts.push(`<span>This run: <b>${n(m.plan.todo)}</b> to upload${m.plan.done_before ? `, <b>${n(m.plan.done_before)}</b> done earlier` : ''}</span>`);
   if (m.albums_total && (m.phase === 'albums' || m.albums_done)) parts.push(`<span>Albums <b>${m.albums_done}/${m.albums_total}</b></span>`);
   $('metrics').innerHTML = parts.join('');
+
+  // dry run results
+  const p = m.plan;
+  if (m.dry_run && p && !(m.running && m.phase === 'scanning')) {
+    const destName = DEST[p.dest || j.dest].name, checking = m.running && !p.checked_dest && p.dest === 'nextcloud';
+    const tiles = [
+      ['In scope', n(p.in_scope ?? (p.todo + p.done_before + p.dups + p.skipped)), 'photos & videos', null],
+      [`Already on ${destName}`, p.checked_dest ? n(p.existing) : '–', p.checked_dest ? fmtBytes(p.existing_bytes) + ' · will be skipped'
+        : p.dest === 'google' ? "Google can't be checked" : checking ? 'checking…' : 'connect Nextcloud to check', C.existing],
+      ['Would upload', n(p.todo), fmtBytes(p.bytes), C.done],
+      ['Done in earlier runs', n(p.done_before), 'skipped', null],
+      ['Duplicates', n(p.dups), 'same file twice in Immich', C.dup],
+      ['Too large', n(p.skipped), 'Google size limit', C.skipped],
+    ].filter(t => !(t[0] === 'Too large' && (p.dest || j.dest) === 'nextcloud'));
+    $('dryCard').innerHTML = `<div class="card"><h3>${icon('i-flask')} Dry run results ${m.running ? '<span class="pill run" style="margin-left:auto">Checking</span>' : `<span class="hint" style="margin:0 0 0 auto; font-weight:400">${m.finished ? fmtDate(m.finished) : ''}</span>`}</h3>
+      <p class="sub">Nothing was uploaded. This is what a real run would do right now.</p>
+      <div class="kpis">${tiles.map(([l, v, s2, c]) => `<div class="kpi"><div class="l">${c ? `<i style="background:${c}"></i>` : ''}${l}</div><div class="v">${v}</div><div class="s">${s2}</div></div>`).join('')}</div>
+      ${p.unchecked ? `<div class="hint" style="margin-top:12px">${n(p.unchecked)} file(s) couldn't be checked in advance because Immich doesn't report their size – they're checked during the real run and skipped if already there.</div>` : ''}
+      ${p.dest === 'google' ? `<div class="hint" style="margin-top:12px">Google Photos doesn't let apps see photos they didn't upload, so files already in your Google library can't be detected.</div>` : ''}
+      ${!m.running ? `<div class="row" style="margin-top:14px"><button class="primary" onclick="start(false)">${icon('i-play')}Start migration</button></div>` : ''}</div>`;
+  } else $('dryCard').innerHTML = '';
 
   // kpis
   const k = [
