@@ -573,7 +573,7 @@ async def start(jid: str, request: Request):
                 raise HTTPException(400, "Connect a Google account to this migration first")
             gp = GPhotos(creds, on_refresh=job.save_creds)
     job.update(options={k: opts.get(k) for k in
-                        ("scope", "include_archived", "recreate_albums", "album_ids", "workers")})
+                        ("scope", "include_archived", "recreate_albums", "album_ids", "workers", "live_photos")})
     if opts.get("scope") == "albums" and not opts.get("album_ids") and opts.get("album_ids") is not None:
         raise HTTPException(400, "Select at least one album")
     job.migrator._opt_workers = int(opts.get("workers") or 4)

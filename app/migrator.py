@@ -269,6 +269,23 @@ class Immich:
                     f.write(chunk)
 
 
+def live_motion_parts(assets):
+    """Synthetic entries for the hidden video half of Live Photos, named to sit next to the still
+    (IMG_1234.HEIC -> IMG_1234.MOV) so Nextcloud Memories pairs them."""
+    out = []
+    for a in assets:
+        vid = a.get("livePhotoVideoId")
+        if not vid:
+            continue
+        stem = os.path.splitext(a.get("originalFileName") or a["id"])[0]
+        exif = a.get("exifInfo") or {}
+        out.append({"id": vid, "originalFileName": f"{stem}.MOV", "type": "VIDEO", "originalMimeType": "video/quicktime",
+                    "localDateTime": a.get("localDateTime"), "fileCreatedAt": a.get("fileCreatedAt"),
+                    "exifInfo": {"dateTimeOriginal": exif.get("dateTimeOriginal")}, "checksum": None,
+                    "_live_of": a["id"]})
+    return out
+
+
 def wanted(a, include_archived):
     if a.get("isTrashed"):
         return False
@@ -331,6 +348,8 @@ def count_library(immich):
         "in_albums": len(in_album),
         "not_in_albums": len(active_ids - in_album),
         "not_in_albums_incl_archived": len(lib_ids - in_album),
+        "live": sum(1 for a in active if a.get("livePhotoVideoId")),
+        "live_incl_archived": sum(1 for a in lib if a.get("livePhotoVideoId")),
         "albums": sorted(albums, key=lambda a: a["name"].lower()),
     }
 
@@ -601,6 +620,15 @@ class Migrator:
                     self.log(f"Including {len(extra)} photos shared into your albums by other users", cat="scan")
                 assets += extra
         assets = [a for a in assets if wanted(a, include_archived)]
+        if opts.get("live_photos") and self.status["dest"] == "nextcloud":
+            have = {a["id"] for a in assets}
+            motion = [m for m in live_motion_parts(assets) if m["id"] not in have]
+            if motion:
+                self.log(f"Including the video part of {len(motion)} Live Photos (saved next to each photo "
+                         f"so Memories plays them)", cat="scan")
+                assets += motion
+        elif opts.get("live_photos"):
+            self.log("Live Photo videos are only uploaded to Nextcloud - Google Photos can't pair them", cat="scan")
         photos = sum(1 for a in assets if a.get("type") != "VIDEO")
         self.set(total=len(assets), library=library)
         self.log(f"{len(assets)} items in scope ({photos} photos, {len(assets) - photos} videos)", cat="scan")

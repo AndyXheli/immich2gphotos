@@ -486,6 +486,8 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
           <div class="albums hidden" id="albumList"></div>
           <div class="row" style="margin-top:16px; gap:22px">
             <label class="check"><input type="checkbox" id="optArchived" onchange="renderCounts()"> Include archived <span class="hint" style="margin:0" id="cArch"></span></label>
+            <label class="check" id="liveWrap" title="Uploads the short video of each Live Photo next to the photo (IMG_1234.HEIC + IMG_1234.MOV) so Nextcloud Memories plays it">
+              <input type="checkbox" id="optLive" checked> Include Live Photo videos <span class="hint" style="margin:0" id="cLive"></span></label>
             <label class="check" id="recreateWrap"><input type="checkbox" id="optAlbums" checked onchange="scopeChanged()"> <span id="recreateLabel">Recreate albums</span></label>
             <span class="spacer"></span>
             <label class="check">Parallel uploads <input type="number" id="optWorkers" value="4" min="1" max="16" style="width:72px"></label>
@@ -721,7 +723,7 @@ async function start(dry) {
   if (!dry && others.length && !confirm(`${others.length} other Google migration(s) are running and share the same daily quota. Start anyway?`)) return;
   try {
     await api(JP('/start'), { method: 'POST', body: JSON.stringify({ dry_run: dry, scope: sc, include_archived: $('optArchived').checked,
-      recreate_albums: sc !== 'library' && $('optAlbums').checked, album_ids: sc === 'library' ? null : (jobAlbums[current]?.selected ?? null),
+      recreate_albums: sc !== 'library' && $('optAlbums').checked, live_photos: J.dest === 'nextcloud' && $('optLive').checked, album_ids: sc === 'library' ? null : (jobAlbums[current]?.selected ?? null),
       workers: +$('optWorkers').value }) });
     toast(dry ? 'Dry run started' : 'Migration started', 'ok'); logState.reset(); showTab('overview'); refreshJob();
   } catch (e) { toast(e.message, 'err'); if (/connect|not set|immich/i.test(e.message)) showTab('setup'); }
@@ -813,10 +815,11 @@ function renderCounts() {
     sv = `<span style="color:var(--${ok ? 'good' : 'warn'})">${ok ? '✓' : '⚠'} Immich reports <b style="color:inherit">${n(c.server_images)}</b> photos · <b style="color:inherit">${n(c.server_videos)}</b> videos${ok ? '' : ` – app read ${n(ours)}`}</span>`;
   }
   $('countSummary').innerHTML = c.status === 'done' ? `<span><b>${n(c.library)}</b> items</span><span><b>${n(c.photos)}</b> photos · <b>${n(c.videos)}</b> videos</span>
-    <span><b>${n(c.in_albums)}</b> in ${n(c.albums.length)} albums</span><span><b>${n(c.archived)}</b> archived</span>${sv}` : '';
+    <span><b>${n(c.in_albums)}</b> in ${n(c.albums.length)} albums</span><span><b>${n(c.archived)}</b> archived</span>${c.live ? `<span><b>${n(c.live)}</b> Live Photos</span>` : ''}${sv}` : '';
   const show = (id, sc) => { const r = scopeCount(sc); $(id).textContent = r ? (r.approx ? '≤ ' : '') + n(r.v) : (c.status === 'running' ? '…' : '–'); };
   show('cAll', 'all'); show('cLib', 'library'); show('cAlb', 'albums');
   $('cArch').textContent = c.status === 'done' ? `(${n(c.archived)})` : '';
+  $('cLive').textContent = c.status === 'done' && c.live != null ? `(${n($('optArchived').checked ? c.live_incl_archived : c.live)})` : '';
 }
 
 /* ================= job render ================= */
@@ -841,7 +844,7 @@ function renderJob(j) {
     ncExample();
     const o = j.options || {}, sc0 = o.scope || (o.albums_only ? 'albums' : 'all');
     document.querySelector(`input[name=scope][value=${sc0}]`).checked = true;
-    $('optArchived').checked = !!o.include_archived; $('optAlbums').checked = o.recreate_albums !== false; $('optWorkers').value = o.workers || 4;
+    $('optArchived').checked = !!o.include_archived; $('optLive').checked = o.live_photos !== false; $('optAlbums').checked = o.recreate_albums !== false; $('optWorkers').value = o.workers || 4;
     jobAlbums[j.id] ||= { loaded: false, selected: o.album_ids || null };
     $('albumSummary').textContent = jobAlbums[j.id].selected ? `${jobAlbums[j.id].selected.length} selected albums` : 'All albums';
     formJob = j.id; curCounts = j.counts; scopeChanged();
@@ -856,6 +859,7 @@ function renderJob(j) {
   $('destLock').textContent = j.has_progress ? 'Destination is locked because this migration already uploaded files. Create a new migration for another destination.' : 'Pick where your photos go.';
   $('gBox').classList.toggle('hidden', j.dest !== 'google'); $('ncBox').classList.toggle('hidden', j.dest !== 'nextcloud');
   $('recreateLabel').textContent = j.dest === 'nextcloud' ? 'Create Nextcloud Photos albums' : 'Recreate albums in Google Photos';
+  $('liveWrap').classList.toggle('hidden', j.dest !== 'nextcloud');
   if (j.dest === 'google') {
     $('gNeedsClient').classList.toggle('hidden', !!g.client_secret);
     $('gAccount').classList.toggle('hidden', !j.google_connected); $('gEmail').textContent = j.google_email || 'Google account connected';
