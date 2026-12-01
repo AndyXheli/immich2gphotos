@@ -21,6 +21,7 @@ import time
 
 from migrator import SCOPES, DestinationFatal, GPhotos, Immich, Migrator, count_library
 from nextcloud import LAYOUTS, Nextcloud
+from synology import Synology
 
 DATA = os.environ.get("DATA_DIR", "/data")
 # Optional env overrides - everything can be configured in the UI.
@@ -134,9 +135,27 @@ class Job:
         return Nextcloud(c["nc_url"], c["nc_user"], c["nc_pass"], c.get("nc_folder", "Photos"),
                          c.get("nc_layout", "year/month"), verify=c.get("nc_verify_tls", True))
 
+    def synology(self, otp=None):
+        c = self.cfg
+        if not (c.get("syn_url") and c.get("syn_user") and c.get("syn_pass")):
+            raise HTTPException(400, "Synology URL, username and password are not set for this migration")
+        return Synology(c["syn_url"], c["syn_user"], c["syn_pass"], c.get("syn_folder", "/home/Photos"),
+                        c.get("syn_layout", "year/month"), verify=c.get("syn_verify_tls", True),
+                        device_id=c.get("syn_did"), otp=otp, on_device_id=lambda did: self.update(syn_did=did))
+
+    def destination(self):
+        """A connected file/photo destination object for real runs (not Google)."""
+        if self.dest == "nextcloud":
+            return self.nextcloud()
+        if self.dest == "synology":
+            return self.synology()
+        return None
+
     def dest_connected(self):
         if self.dest == "nextcloud":
             return bool(self.cfg.get("nc_ok"))
+        if self.dest == "synology":
+            return bool(self.cfg.get("syn_ok"))
         creds = self.creds()
         return bool(creds and creds.refresh_token)
 
@@ -146,6 +165,10 @@ class Job:
             if not c.get("nc_url"):
                 return "Nextcloud – not set up"
             return f"{c.get('nc_user')} @ {urlparse(c['nc_url']).hostname}"
+        if self.dest == "synology":
+            if not c.get("syn_url"):
+                return "Synology Photos – not set up"
+            return f"{c.get('syn_user')} @ {urlparse(c['syn_url']).hostname}"
         return c.get("google_email") or ("Google connected" if self.dest_connected() else "No Google account")
 
     def immich(self):
@@ -402,7 +425,7 @@ async def create_job(request: Request):
     if src:   # reuse Immich connection from another migration
         c = src.cfg
         extra = {k: c.get(k) for k in ("immich_url", "immich_key", "verify_tls")}
-    extra["dest"] = "nextcloud" if body.get("dest") == "nextcloud" else "google"
+    extra["dest"] = body.get("dest") if body.get("dest") in ("nextcloud", "synology") else "google"
     return {"id": new_job(name[:80], **extra).id}
 
 
@@ -424,6 +447,10 @@ def job_state(jid: str):
                           "pass_set": bool(c.get("nc_pass")), "folder": c.get("nc_folder", "Photos"),
                           "layout": c.get("nc_layout", "year/month"), "verify_tls": c.get("nc_verify_tls", True),
                           "ok": bool(c.get("nc_ok")), "info": c.get("nc_info", {}), "layouts": LAYOUTS},
+            "synology": {"url": c.get("syn_url", ""), "user": c.get("syn_user", ""), "pass_set": bool(c.get("syn_pass")),
+                         "folder": c.get("syn_folder", "/home/Photos"), "layout": c.get("syn_layout", "year/month"),
+                         "verify_tls": c.get("syn_verify_tls", True), "ok": bool(c.get("syn_ok")),
+                         "info": c.get("syn_info", {}), "device_saved": bool(c.get("syn_did")), "layouts": LAYOUTS},
             "options": c.get("options", {}),
             "schedule": c.get("schedule") or {"enabled": False, "mode": "interval", "hours": 6, "time": "03:00", "incremental": True},
             "next_run": c.get("next_run") if (c.get("schedule") or {}).get("enabled") else None,
@@ -461,7 +488,7 @@ async def job_config(jid: str, request: Request):
 @app.post("/api/jobs/{jid}/dest")
 async def set_dest(jid: str, request: Request):
     job, body = get_job(jid), await request.json()
-    dest = "nextcloud" if body.get("dest") == "nextcloud" else "google"
+    dest = body.get("dest") if body.get("dest") in ("nextcloud", "synology") else "google"
     if dest != job.dest and job.migrator.state.stats():
         raise HTTPException(409, "This migration already uploaded files. Create a new migration for a different destination.")
     job.update(dest=dest)
@@ -496,6 +523,38 @@ async def nextcloud_config(jid: str, request: Request):
     except Exception as e:
         raise HTTPException(400, f"Couldn't connect to Nextcloud: {e}")
     job.update(nc_ok=True, nc_info=info)
+    return {"ok": True, **info}
+
+
+@app.post("/api/jobs/{jid}/synology")
+async def synology_config(jid: str, request: Request):
+    job, body = get_job(jid), await request.json()
+    c = job.cfg
+    if "url" in body:
+        url = body["url"].strip().rstrip("/")
+        if url and not url.startswith(("http://", "https://")):
+            url = "https://" + url
+        c["syn_url"] = re.sub(r"/(webapi|photo|#).*$", "", url)
+    for k, ck in (("user", "syn_user"), ("folder", "syn_folder"), ("layout", "syn_layout")):
+        if k in body:
+            c[ck] = (body[k] or "").strip()
+    if body.get("password"):
+        c["syn_pass"] = body["password"]
+        c.pop("syn_did", None)                 # new password -> sign in fresh
+    if "verify_tls" in body:
+        c["syn_verify_tls"] = bool(body["verify_tls"])
+    c["syn_folder"] = "/" + (c.get("syn_folder") or "/home/Photos").strip("/")
+    c["syn_ok"] = False
+    job.save(c)
+    try:
+        info = job.synology(otp=(body.get("otp") or "").strip() or None).test()
+    except HTTPException:
+        raise
+    except DestinationFatal as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:
+        raise HTTPException(400, f"Couldn't connect to Synology: {e}")
+    job.update(syn_ok=True, syn_info=info)
     return {"ok": True, **info}
 
 
@@ -576,13 +635,13 @@ def launch(job, opts, trigger="manual"):
     gp = None
     opts = dict(opts)
     opts["dest"], opts["trigger"] = job.dest, trigger
-    if opts.get("dry_run") and job.dest == "nextcloud" and job.cfg.get("nc_ok"):
-        gp = job.nextcloud()          # read-only: lets the dry run check what's already on Nextcloud
+    if opts.get("dry_run") and job.dest in ("nextcloud", "synology") and job.dest_connected():
+        gp = job.destination()        # read-only: lets the dry run check what's already there
     if not opts.get("dry_run"):
-        if job.dest == "nextcloud":
-            if not job.cfg.get("nc_ok"):
-                raise LaunchError(400, "Connect Nextcloud for this migration first (Save & test)")
-            gp = job.nextcloud()
+        if job.dest in ("nextcloud", "synology"):
+            if not job.dest_connected():
+                raise LaunchError(400, f"Connect {'Nextcloud' if job.dest == 'nextcloud' else 'Synology'} for this migration first (Save & test)")
+            gp = job.destination()
         else:
             creds = job.creds()
             if not creds:
@@ -591,7 +650,7 @@ def launch(job, opts, trigger="manual"):
     if opts.get("scope") == "albums" and not opts.get("album_ids") and opts.get("album_ids") is not None:
         raise LaunchError(400, "Select at least one album")
     if opts.get("organize_only"):
-        if job.dest != "nextcloud" or opts.get("scope") != "albums":
+        if job.dest not in ("nextcloud", "synology") or opts.get("scope") != "albums":
             opts["organize_only"] = False
         else:
             opts.update(live_photos=False, recreate_albums=True)

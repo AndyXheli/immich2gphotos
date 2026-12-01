@@ -35,6 +35,18 @@ class DestinationFatal(Exception):
     """The destination rejects every file (bad login, API disabled, storage full...). Stop the run."""
 
 
+DEST_NAMES = {"google": "Google Photos", "nextcloud": "Nextcloud", "synology": "Synology Photos"}
+FILE_DESTS = ("nextcloud", "synology")       # destinations that store real files (dated folders, skip-existing)
+
+
+class PartialAdd(Exception):
+    """Some photos were added to an album; the rest aren't ready yet (e.g. still indexing) and are retried later."""
+
+    def __init__(self, done_ids, msg):
+        super().__init__(msg)
+        self.done = set(done_ids)
+
+
 class GoogleAuthError(DestinationFatal):
     """Google rejected the request for every file (API disabled, revoked sign-in...)."""
 
@@ -526,8 +538,8 @@ class Migrator:
         if self.running:
             raise RuntimeError("A migration is already running")
         self.stop_event.clear()
-        self._limits = None if opts.get("dest") == "nextcloud" else (MAX_PHOTO, MAX_VIDEO)
-        self._organize = bool(opts.get("organize_only")) and opts.get("dest") == "nextcloud"
+        self._limits = None if opts.get("dest") in FILE_DESTS else (MAX_PHOTO, MAX_VIDEO)
+        self._organize = bool(opts.get("organize_only")) and opts.get("dest") in FILE_DESTS
         self._reset_status("scanning")
         scope = opts.get("scope") or ("albums" if opts.get("albums_only") else "all")
         kind = "dry" if opts.get("dry_run") else ("incremental" if opts.get("since") else "full")
@@ -545,7 +557,7 @@ class Migrator:
 
     # --- run
     def _run(self, immich, gp, opts):
-        dest_name = "Nextcloud" if opts.get("dest") == "nextcloud" else "Google Photos"
+        dest_name = DEST_NAMES.get(opts.get("dest"), "Google Photos")
         label = {"dry": "Dry run", "incremental": "Incremental sync", "full": "Migration"}[self.status["kind"]]
         if self.status["trigger"] == "schedule":
             label = "Scheduled " + label[0].lower() + label[1:]
@@ -670,12 +682,13 @@ class Migrator:
                     self.log(f"Including {len(extra)} photos shared into your albums by other users", cat="scan")
                 assets += extra
         assets = [a for a in assets if wanted(a, include_archived)]
-        if opts.get("live_photos") and self.status["dest"] == "nextcloud":
+        if opts.get("live_photos") and self.status["dest"] in FILE_DESTS:
             have = {a["id"] for a in assets}
             motion = [m for m in live_motion_parts(assets) if m["id"] not in have]
             if motion:
-                self.log(f"Including the video part of {len(motion)} Live Photos (saved next to each photo "
-                         f"and linked so Nextcloud shows them as Live Photos)", cat="scan")
+                self.log(f"Including the video part of {len(motion)} Live Photos (saved next to each photo"
+                         + (" and linked so Nextcloud shows them as Live Photos)" if self.status["dest"] == "nextcloud" else ")"),
+                         cat="scan")
                 assets += motion
             for m in live_motion_parts(assets):
                 self.state.q("INSERT OR IGNORE INTO live_links(motion_id, still_id) VALUES(?,?)", m["id"], m["_live_of"])
@@ -692,7 +705,7 @@ class Migrator:
             self.log(f"Experimental: the photo and video of {len(stills)} Live Photo(s) are sent to Google together in "
                      f"the same request - check Google Photos for the LIVE badge", "warn", "live")
         elif opts.get("live_photos"):
-            self.log("Live Photo videos are only uploaded to Nextcloud - Google Photos can't pair them", cat="scan")
+            self.log("Live Photo videos aren't uploaded to Google Photos - it can't pair them", cat="scan")
         photos = sum(1 for a in assets if a.get("type") != "VIDEO")
         self.set(total=len(assets), library=library)
         self.log(f"{len(assets)} items in scope ({photos} photos, {len(assets) - photos} videos)", cat="scan")
@@ -772,7 +785,7 @@ class Migrator:
                     if self.stop_event.is_set():
                         raise Stopped()
                     if i == 1 or i % 100 == 0:
-                        self.stage(f"Checking Nextcloud for files already there ({i:,}/{len(todo):,})")
+                        self.stage(f"Checking {DEST_NAMES[self.status['dest']]} for files already there ({i:,}/{len(todo):,})")
                     size = (a.get("exifInfo") or {}).get("fileSizeInByte")
                     if not size:
                         unchecked += 1
@@ -788,11 +801,11 @@ class Migrator:
                     if found:
                         ex += 1
                         ex_bytes += size
-                        self.log(f"Already on Nextcloud: {found}", "debug", "scan", a.get("originalFileName"))
+                        self.log(f"Already on {DEST_NAMES[self.status['dest']]}: {found}", "debug", "scan", a.get("originalFileName"))
                 plan.update(existing=ex, existing_bytes=ex_bytes, unchecked=unchecked, checked_dest=True,
                             todo=len(todo) - ex, bytes=planned_bytes - ex_bytes)
                 self.set(plan=plan)
-                self.log(f"Dry run: {ex:,} already on Nextcloud ({_fmt_size(ex_bytes)}) - "
+                self.log(f"Dry run: {ex:,} already on {DEST_NAMES[self.status['dest']]} ({_fmt_size(ex_bytes)}) - "
                          f"{len(todo) - ex:,} would be uploaded ({_fmt_size(planned_bytes - ex_bytes)})"
                          + (f"; {unchecked:,} couldn't be checked in advance (no size in Immich)" if unchecked else ""),
                          cat="scan")
@@ -800,7 +813,7 @@ class Migrator:
                 self.log("Google Photos doesn't let apps see photos they didn't upload, so existing photos "
                          "can't be checked in a dry run", "info", "scan")
         self.log(f"Plan: {plan['todo']:,} to upload ({_fmt_size(plan['bytes'])}), {already:,} done in earlier runs, "
-                 + (f"{plan['existing']:,} already on Nextcloud, " if plan["checked_dest"] else "")
+                 + (f"{plan['existing']:,} already on {DEST_NAMES[self.status['dest']]}, " if plan["checked_dest"] else "")
                  + f"{plan['dups']:,} duplicates, {skipped:,} too large", cat="scan")
         if dry or not todo:
             self.stage("")
@@ -813,7 +826,7 @@ class Migrator:
             lim.on_change = lambda msg, lvl: self.log(msg, lvl, "upload")
         tmpdir = tempfile.mkdtemp(prefix="immich_mig_")
         pending = []
-        dest_word = "Nextcloud" if self.status["dest"] == "nextcloud" else "Google Photos"
+        dest_word = DEST_NAMES.get(self.status["dest"], "Google Photos")
 
         def flush():
             cut = BATCH
@@ -849,7 +862,7 @@ class Migrator:
                     gid = r["mediaItem"]["id"]
                     self.state.mark(a, "done", gp_id=gid, size=sz, run_id=self.run_id)
                     self.inc("done_run")
-                    where = f" → {gid}" if self.status["dest"] == "nextcloud" else ""
+                    where = f" → {gid}" if self.status["dest"] in FILE_DESTS else ""
                     self.log(f"Uploaded {a['originalFileName']} ({_fmt_size(sz)}){where}", "debug", "upload",
                              a["originalFileName"])
                 else:
@@ -983,11 +996,12 @@ class Migrator:
     def _organize_existing(self, gp, todo, plan, dry):
         """Albums from files already on the destination: match, record, never upload."""
         if gp is None or not hasattr(gp, "build_index"):
-            raise DestinationFatal("Organizing existing files needs a connected Nextcloud destination")
-        self.stage("Indexing files on Nextcloud")
-        idx = gp.build_index(lambda f, c: self.stage(f"Indexing files on Nextcloud ({f:,} folders, {c:,} files)"))
+            raise DestinationFatal("Organizing existing files needs a connected Nextcloud or Synology destination")
+        dn = DEST_NAMES[self.status["dest"]]
+        self.stage(f"Indexing files on {dn}")
+        idx = gp.build_index(lambda f, c: self.stage(f"Indexing files on {dn} ({f:,} folders, {c:,} files)"))
         self.log(f"Indexed {idx.count:,} files in {idx.folders:,} folders under /{gp.folder}", cat="scan")
-        self.stage("Matching album photos to files on Nextcloud")
+        self.stage(f"Matching album photos to files on {dn}")
         matched = missing = by_size = 0
         for a in todo:
             path, how = idx.match(a)
@@ -1002,14 +1016,14 @@ class Migrator:
             else:
                 missing += 1
                 if not dry:
-                    self.state.mark(a, "missing", error="Not found on Nextcloud - no file with the same name and size",
+                    self.state.mark(a, "missing", error=f"Not found on {dn} - no file with the same name and size",
                                     run_id=self.run_id)
-                self.log(f"Not found on Nextcloud: {name}", "debug", "scan", name)
+                self.log(f"Not found on {dn}: {name}", "debug", "scan", name)
         plan.update(existing=matched, missing=missing, todo=0, bytes=0, checked_dest=True, organize=True)
         self.set(plan=plan)
         self.log(f"Matched {matched:,} album photos to existing files"
                  + (f" ({by_size:,} by size because the name differs)" if by_size else "")
-                 + (f"; {missing:,} not found on Nextcloud - they won't be uploaded" if missing else ""),
+                 + (f"; {missing:,} not found on {dn} - they won't be uploaded" if missing else ""),
                  "warn" if missing else "info", "scan")
         self.stage("")
     _limits = (MAX_PHOTO, MAX_VIDEO)
@@ -1019,6 +1033,9 @@ class Migrator:
         try:
             gp.add_to_album(album_id, [g for _, g in chunk])
             return chunk, []
+        except PartialAdd as e:
+            self.log(str(e), "warn", "album")
+            return [(i, g) for i, g in chunk if g in e.done], []     # the rest stay pending for the next run
         except InvalidMediaItem:
             if len(chunk) == 1:
                 return [], chunk

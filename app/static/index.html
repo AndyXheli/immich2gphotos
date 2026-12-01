@@ -256,7 +256,11 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .welcome { max-width: 760px; margin: 8vh auto; text-align: center; }
 .welcome h1 { font-size: 30px; letter-spacing: -.02em; margin: 18px 0 8px; }
 .welcome p { color: var(--text2); margin: 0 auto 26px; max-width: 520px; }
-.welcome .dests { text-align: left; }
+.welcome .dests { text-align: left; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#wz1.dests { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#wizard .modal { width: min(760px, 100%); }
+#destPick.dests { grid-template-columns: repeat(3, minmax(0, 1fr)); } #destPick .dest { flex-direction: column; text-align: center; padding: 14px 8px; gap: 8px; }
+#destPick .dest .dicon { width: 40px; height: 40px; }
 
 #toasts { position: fixed; bottom: 22px; right: 22px; display: grid; gap: 8px; z-index: 60; }
 .toast { background: var(--panel); border: 1px solid var(--line2); border-left: 3px solid var(--accent); border-radius: 10px; padding: 11px 14px;
@@ -298,6 +302,12 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
     <symbol id="d-nextcloud" viewBox="0 0 48 48"><rect width="48" height="48" rx="13" fill="url(#gNc)"/>
       <path d="M16 33h17a7 7 0 0 0 .8-13.95A9.5 9.5 0 0 0 15.6 21.1 6 6 0 0 0 16 33z" fill="#fff" fill-opacity=".18" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/>
       <path d="M24 30v-8m-3.5 3.5L24 22l3.5 3.5" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <linearGradient id="gSyn" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5a6b85"/><stop offset="1" stop-color="#2c3a52"/></linearGradient>
+    <symbol id="d-synology" viewBox="0 0 48 48"><rect width="48" height="48" rx="13" fill="url(#gSyn)"/>
+      <rect x="11" y="12" width="26" height="24" rx="4" fill="#fff" fill-opacity=".14" stroke="#fff" stroke-width="2.4"/>
+      <path d="M11 20.5h26M11 28h26" stroke="#fff" stroke-opacity=".55" stroke-width="2"/>
+      <circle cx="32" cy="16.2" r="1.5" fill="#7ee0a8"/><circle cx="32" cy="24.2" r="1.5" fill="#7ee0a8"/><circle cx="32" cy="32" r="1.5" fill="#fff" fill-opacity=".6"/>
+      <path d="M15 16.2h9M15 24.2h9M15 32h9" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z" fill="currentColor" stroke="none"/></symbol>
     <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></symbol>
     <symbol id="i-flask" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6L4.5 18.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3"/><path d="M7 15h10"/></symbol>
@@ -325,7 +335,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 <div class="app">
   <aside>
     <div class="brand"><div class="logo"><svg class="i" style="width:18px;height:18px"><use href="#i-arrow"/></svg></div>
-      <div>Immich Migrator<small>Immich → Google Photos · Nextcloud</small></div></div>
+      <div>Immich Migrator<small>Immich → Google · Nextcloud · Synology</small></div></div>
     <div class="side-label">Migrations</div>
     <div class="jobs" id="jobList"></div>
     <div class="side-foot">
@@ -343,12 +353,14 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
           <svg class="i" style="width:28px;height:28px;color:var(--text3)"><use href="#i-arrow"/></svg>
           <svg style="width:64px;height:64px"><use href="#d-google"/></svg>
           <svg style="width:64px;height:64px"><use href="#d-nextcloud"/></svg>
+          <svg style="width:64px;height:64px"><use href="#d-synology"/></svg>
         </div>
         <h1>Move your Immich library anywhere</h1>
-        <p>Copy every photo and video – with albums and original dates – to Google Photos or your own Nextcloud. Resumable, de-duplicated, fully logged.</p>
+        <p>Copy every photo and video – with albums and original dates – to Google Photos, your own Nextcloud or a Synology NAS. Resumable, de-duplicated, fully logged.</p>
         <div class="dests">
           <button class="dest big" onclick="openWizard('google')"><svg class="dicon"><use href="#d-google"/></svg><div><b>Google Photos</b><span>Upload to a Google account, recreate albums</span></div></button>
           <button class="dest big" onclick="openWizard('nextcloud')"><svg class="dicon"><use href="#d-nextcloud"/></svg><div><b>Nextcloud</b><span>Dated folders via WebDAV, works with Memories</span></div></button>
+          <button class="dest big" onclick="openWizard('synology')"><svg class="dicon"><use href="#d-synology"/></svg><div><b>Synology Photos</b><span>Into your NAS Photos space, with albums</span></div></button>
         </div>
       </div>
     </div>
@@ -446,6 +458,8 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
                 <svg class="dicon"><use href="#d-google"/></svg><div><b>Google Photos</b><span>Google account</span></div></button>
               <button class="dest" data-dest="nextcloud" onclick="setDest('nextcloud')"><span class="tick"><svg class="i" style="width:12px;height:12px"><use href="#i-check"/></svg></span>
                 <svg class="dicon"><use href="#d-nextcloud"/></svg><div><b>Nextcloud</b><span>WebDAV · Memories</span></div></button>
+              <button class="dest" data-dest="synology" onclick="setDest('synology')"><span class="tick"><svg class="i" style="width:12px;height:12px"><use href="#i-check"/></svg></span>
+                <svg class="dicon"><use href="#d-synology"/></svg><div><b>Synology</b><span>Photos · DSM 7</span></div></button>
             </div>
             <!-- google -->
             <div id="gBox" class="hidden" style="margin-top:16px">
@@ -460,6 +474,24 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
               <div class="row" style="margin-top:14px">
                 <a class="btn primary" id="gConnect" href="#">Connect Google account</a>
                 <button class="danger hidden" id="gDisconnect" onclick="disconnectGoogle()">Disconnect</button>
+              </div>
+            </div>
+            <!-- synology -->
+            <div id="synBox" class="hidden">
+              <label class="f">DSM address</label><input type="text" id="synUrl" placeholder="https://nas.example.com:5001">
+              <div class="grid2" style="gap:12px">
+                <div><label class="f">Username</label><input type="text" id="synUser" autocomplete="off"></div>
+                <div><label class="f">Password <span id="synPassHint" style="color:var(--text3); font-weight:400"></span></label><input type="password" id="synPass" autocomplete="new-password" placeholder="Paste to set or replace"></div>
+              </div>
+              <div class="grid2" style="gap:12px">
+                <div><label class="f">2-step code <span style="color:var(--text3); font-weight:400">(only if asked)</span></label><input type="text" id="synOtp" inputmode="numeric" placeholder="123456" autocomplete="one-time-code"></div>
+                <div><label class="f">Organize by</label><select id="synLayout"></select></div>
+              </div>
+              <label class="f">Folder</label><input type="text" id="synFolder" placeholder="/home/Photos">
+              <div class="hint" id="synHint">With 2-step verification, enter a current code once – the NAS then remembers this app. <b>/home/Photos</b> is your Synology Photos personal space (needs User Home enabled); albums only work inside it.</div>
+              <div class="row" style="margin-top:14px">
+                <label class="check"><input type="checkbox" id="synTls" checked> Verify TLS</label><span class="spacer"></span>
+                <button class="primary" onclick="saveSynology()">Save &amp; test</button>
               </div>
             </div>
             <!-- nextcloud -->
@@ -583,6 +615,8 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
           <svg class="dicon"><use href="#d-google"/></svg><div><b>Google Photos</b><span>Upload to a Google account.<br>Albums recreated.</span></div></button>
         <button class="dest big" data-wz="nextcloud" onclick="wzPick('nextcloud')"><span class="tick"><svg class="i" style="width:12px;height:12px"><use href="#i-check"/></svg></span>
           <svg class="dicon"><use href="#d-nextcloud"/></svg><div><b>Nextcloud</b><span>Year/month folders, original dates.<br>Photos albums optional.</span></div></button>
+        <button class="dest big" data-wz="synology" onclick="wzPick('synology')"><span class="tick"><svg class="i" style="width:12px;height:12px"><use href="#i-check"/></svg></span>
+          <svg class="dicon"><use href="#d-synology"/></svg><div><b>Synology Photos</b><span>Your NAS Photos space.<br>Albums &amp; Live Photos.</span></div></button>
       </div>
       <div id="wz2" class="hidden">
         <label class="f">Name</label><input type="text" id="wzName" placeholder="e.g. Andy → Nextcloud">
@@ -633,7 +667,9 @@ const fmtTime = t => new Date(t * 1000).toLocaleTimeString([], {hour: '2-digit',
 const ago = t => { const s = Date.now() / 1000 - t; return s < 90 ? 'just now' : s < 3600 ? Math.round(s / 60) + 'm ago' : s < 86400 ? Math.round(s / 3600) + 'h ago' : Math.round(s / 86400) + 'd ago'; };
 const until = t => { const s = t - Date.now() / 1000; return s <= 60 ? 'any moment' : s < 3600 ? 'in ' + Math.round(s / 60) + 'm' : s < 86400 ? 'in ' + Math.round(s / 3600) + 'h' : 'in ' + Math.round(s / 86400) + 'd'; };
 const fmtDate = t => new Date(t * 1000).toLocaleString([], {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'});
-const DEST = { google: { name: 'Google Photos', icon: 'd-google' }, nextcloud: { name: 'Nextcloud', icon: 'd-nextcloud' } };
+const DEST = { google: { name: 'Google Photos', icon: 'd-google' }, nextcloud: { name: 'Nextcloud', icon: 'd-nextcloud' },
+  synology: { name: 'Synology Photos', icon: 'd-synology' } };
+const isFileDest = d => d === 'nextcloud' || d === 'synology';
 const PHASE = { idle: ['Idle', ''], scanning: ['Scanning', 'run'], uploading: ['Uploading', 'run'], albums: ['Albums', 'run'], 'dry-run': ['Dry run', 'run'],
   finished: ['Complete', 'ok'], stopped: ['Stopped', 'warn'], quota: ['Daily limit', 'warn'], error: ['Error', 'err'] };
 const C = { missing: 'var(--serious)', done: 'var(--good)', existing: 'var(--info)', dup: 'var(--neutral)', skipped: 'var(--warn)', error: 'var(--crit)', pending: 'var(--line2)' };
@@ -768,14 +804,14 @@ async function start(dry) {
   if (!dry && others.length && !confirm(`${others.length} other Google migration(s) are running and share the same daily quota. Start anyway?`)) return;
   try {
     await api(JP('/start'), { method: 'POST', body: JSON.stringify({ dry_run: dry, scope: sc, include_archived: $('optArchived').checked,
-      recreate_albums: sc !== 'library' && $('optAlbums').checked, live_photos: J.dest === 'nextcloud' && $('optLive').checked && !organizeOn(),
+      recreate_albums: sc !== 'library' && $('optAlbums').checked, live_photos: isFileDest(J.dest) && $('optLive').checked && !organizeOn(),
       organize_only: organizeOn(), google_live: gLiveOn(), test_limit: gLiveOn() ? +$('optTestLimit').value : 0, album_ids: sc === 'library' ? null : (jobAlbums[current]?.selected ?? null),
       workers: +$('optWorkers').value }) });
     toast(dry ? 'Dry run started' : 'Migration started', 'ok'); logState.reset(); showTab('overview'); refreshJob();
   } catch (e) { toast(e.message, 'err'); if (/connect|not set|immich/i.test(e.message)) showTab('setup'); }
 }
 const gLiveOn = () => J?.dest === 'google' && $('optGLive').checked;
-const organizeOn = () => J?.dest === 'nextcloud' && scope() === 'albums' && $('optOrganize').checked;
+const organizeOn = () => isFileDest(J?.dest) && scope() === 'albums' && $('optOrganize').checked;
 async function syncNow() {
   try { await api(JP('/sync'), { method: 'POST' }); toast('Incremental sync started', 'ok'); logState.reset(); showTab('overview'); refreshJob(); }
   catch (e) { toast(e.message, 'err'); }
@@ -813,6 +849,17 @@ async function saveNextcloud() {
       folder: $('ncFolder').value, layout: $('ncLayout').value, verify_tls: $('ncTls').checked }) });
     $('ncPass').value = ''; $('destPill').textContent = ''; toast(`Connected to Nextcloud as ${r.user}`, 'ok'); refreshGlobal(); refreshJob();
   } catch (e) { setPill('destPill', 'err', 'Failed'); setTimeout(() => { if ($('destPill').textContent === 'Failed') $('destPill').textContent = ''; }, 6000); toast(e.message, 'err'); }
+}
+async function saveSynology() {
+  try {
+    setPill('destPill', 'run', 'Testing…');
+    const r = await api(JP('/synology'), { method: 'POST', body: JSON.stringify({ url: $('synUrl').value, user: $('synUser').value, password: $('synPass').value,
+      otp: $('synOtp').value, folder: $('synFolder').value, layout: $('synLayout').value, verify_tls: $('synTls').checked }) });
+    $('synPass').value = ''; $('synOtp').value = ''; $('destPill').textContent = '';
+    toast(`Connected to Synology as ${r.user}${r.albums ? '' : ' – albums need a folder inside /home/Photos'}`, r.albums ? 'ok' : '');
+    refreshGlobal(); refreshJob();
+  } catch (e) { setPill('destPill', 'err', 'Failed'); setTimeout(() => { if ($('destPill').textContent === 'Failed') $('destPill').textContent = ''; }, 6000); toast(e.message, 'err');
+    if (/two-factor|2-step|code/i.test(e.message)) $('synOtp').focus(); }
 }
 async function completeGoogle() {
   try { await api('/api/google/complete', { method: 'POST', body: JSON.stringify({ url: $('pasteUrl').value }) }); $('pasteUrl').value = ''; toast('Google Photos connected', 'ok'); refreshGlobal(); refreshJob(); }
@@ -852,11 +899,11 @@ function scopeChanged() {
   $('albumRow').classList.toggle('hidden', sc === 'library' || (sc === 'all' && !$('optAlbums').checked));
   if (sc === 'library') $('albumList').classList.add('hidden');
   $('albumRow').querySelector('button').textContent = sc === 'albums' ? 'Choose albums…' : 'Choose albums to recreate…';
-  $('organizeWrap').classList.toggle('hidden', !(J?.dest === 'nextcloud' && sc === 'albums'));
+  $('organizeWrap').classList.toggle('hidden', !(isFileDest(J?.dest) && sc === 'albums'));
   const org = organizeOn();
   $('gLiveWrap').classList.toggle('hidden', J?.dest !== 'google');
   $('gLiveTestRow').classList.toggle('hidden', !$('optGLive').checked);
-  $('liveWrap').classList.toggle('hidden', J?.dest !== 'nextcloud' || org);
+  $('liveWrap').classList.toggle('hidden', !isFileDest(J?.dest) || org);
   renderCounts();
 }
 async function recount() { try { await api(JP('/count'), { method: 'POST' }); curCounts = { status: 'running' }; renderCounts(); } catch (e) { toast(e.message, 'err'); } }
@@ -909,6 +956,9 @@ function renderJob(j) {
     $('ncUrl').value = nc.url; $('ncUser').value = nc.user; $('ncFolder').value = nc.folder; $('ncTls').checked = nc.verify_tls; $('ncPass').value = '';
     $('ncLayout').innerHTML = Object.entries(nc.layouts).map(([k, v]) => `<option value="${k}" ${k === nc.layout ? 'selected' : ''}>${v}</option>`).join('');
     ncExample();
+    const sy = j.synology;
+    $('synUrl').value = sy.url; $('synUser').value = sy.user; $('synFolder').value = sy.folder; $('synTls').checked = sy.verify_tls; $('synPass').value = ''; $('synOtp').value = '';
+    $('synLayout').innerHTML = Object.entries(sy.layouts).map(([k, v]) => `<option value="${k}" ${k === sy.layout ? 'selected' : ''}>${v}</option>`).join('');
     const o = j.options || {}, sc0 = o.scope || (o.albums_only ? 'albums' : 'all');
     document.querySelector(`input[name=scope][value=${sc0}]`).checked = true;
     $('optArchived').checked = !!o.include_archived; $('optLive').checked = o.live_photos !== false; $('optOrganize').checked = !!o.organize_only;
@@ -928,9 +978,12 @@ function renderJob(j) {
   document.querySelectorAll('#destPick .dest').forEach(b => { b.classList.toggle('sel', b.dataset.dest === j.dest); b.disabled = j.has_progress && b.dataset.dest !== j.dest; });
   $('destLock').textContent = j.has_progress ? 'Destination is locked because this migration already uploaded files. Create a new migration for another destination.' : 'Pick where your photos go.';
   $('gBox').classList.toggle('hidden', j.dest !== 'google'); $('ncBox').classList.toggle('hidden', j.dest !== 'nextcloud');
-  $('recreateLabel').textContent = j.dest === 'nextcloud' ? 'Create Nextcloud Photos albums' : 'Recreate albums in Google Photos';
-  $('liveWrap').classList.toggle('hidden', j.dest !== 'nextcloud' || organizeOn());
-  $('organizeWrap').classList.toggle('hidden', !(j.dest === 'nextcloud' && scope() === 'albums'));
+  $('synBox').classList.toggle('hidden', j.dest !== 'synology');
+  $('synPassHint').textContent = j.synology.pass_set ? (j.synology.device_saved ? '(saved · device remembered)' : '(saved)') : '';
+  $('recreateLabel').textContent = { nextcloud: 'Create Nextcloud Photos albums', synology: 'Create Synology Photos albums' }[j.dest] || 'Recreate albums in Google Photos';
+  $('liveWrap').classList.toggle('hidden', !isFileDest(j.dest) || organizeOn());
+  $('organizeWrap').classList.toggle('hidden', !(isFileDest(j.dest) && scope() === 'albums'));
+  $('organizeWrap').querySelector('b').textContent = `Files are already on ${DEST[j.dest].name} – just build the albums`;
   $('gLiveWrap').classList.toggle('hidden', j.dest !== 'google');
   if (gLiveOn() && +$('optTestLimit').value > 0 && !m.running) $('startLabel').textContent = `Test ${$('optTestLimit').value} Live Photos`;
   const sc = j.schedule;
@@ -956,7 +1009,8 @@ function renderJob(j) {
   const info = j.nextcloud.info || {};
   if (!$('destPill').textContent.startsWith('Testing'))
     setPill('destPill', j.dest_connected ? 'ok' : '', j.dest_connected ? (j.dest === 'nextcloud'
-      ? `Connected · ${info.user || j.nextcloud.user}${info.free != null ? ' · ' + fmtBytes(info.free) + ' free' : ''}` : 'Connected') : 'Not connected');
+      ? `Connected · ${info.user || j.nextcloud.user}${info.free != null ? ' · ' + fmtBytes(info.free) + ' free' : ''}`
+      : j.dest === 'synology' ? `Connected · ${(j.synology.info || {}).user || j.synology.user}` : 'Connected') : 'Not connected');
 
   renderOverview(j);
   if (tab === 'activity') pollLog();
@@ -1018,21 +1072,21 @@ function renderOverview(j) {
   // dry run results
   const p = m.plan;
   if (m.dry_run && p && !(m.running && m.phase === 'scanning')) {
-    const destName = DEST[p.dest || j.dest].name, checking = m.running && !p.checked_dest && p.dest === 'nextcloud';
+    const destName = DEST[p.dest || j.dest].name, checking = m.running && !p.checked_dest && isFileDest(p.dest);
     const tiles = p.organize ? [
       ['Album photos', n(p.in_scope), 'in the selected albums', null],
-      ['Found on Nextcloud', n(p.existing), 'will be added to albums', C.existing],
+      [`Found on ${destName}`, n(p.existing), 'will be added to albums', C.existing],
       ['Not found', n(p.missing), 'not uploaded – see Report', C.missing],
       ['Done in earlier runs', n(p.done_before), 'already on Nextcloud – go straight into albums', null],
     ] : [
       ['In scope', n(p.in_scope ?? (p.todo + p.done_before + p.dups + p.skipped)), 'photos & videos', null],
       [`Already on ${destName}`, p.checked_dest ? n(p.existing) : '–', p.checked_dest ? fmtBytes(p.existing_bytes) + ' · will be skipped'
-        : p.dest === 'google' ? "Google can't be checked" : checking ? 'checking…' : 'connect Nextcloud to check', C.existing],
+        : p.dest === 'google' ? "Google can't be checked" : checking ? 'checking…' : `connect ${destName} to check`, C.existing],
       ['Would upload', n(p.todo), fmtBytes(p.bytes), C.done],
       ['Done in earlier runs', n(p.done_before), 'skipped', null],
       ['Duplicates', n(p.dups), 'same file twice in Immich', C.dup],
       ['Too large', n(p.skipped), 'Google size limit', C.skipped],
-    ].filter(t => !(t[0] === 'Too large' && (p.dest || j.dest) === 'nextcloud'));
+    ].filter(t => !(t[0] === 'Too large' && isFileDest(p.dest || j.dest)));
     $('dryCard').innerHTML = `<div class="card"><h3>${icon('i-flask')} Dry run results ${m.running ? '<span class="pill run" style="margin-left:auto">Checking</span>' : `<span class="hint" style="margin:0 0 0 auto; font-weight:400">${m.finished ? fmtDate(m.finished) : ''}</span>`}</h3>
       <p class="sub">Nothing was uploaded. This is what a real run would do right now.</p>
       <div class="kpis">${tiles.map(([l, v, s2, c]) => `<div class="kpi"><div class="l">${c ? `<i style="background:${c}"></i>` : ''}${l}</div><div class="v">${v}</div><div class="s">${s2}</div></div>`).join('')}</div>
@@ -1166,7 +1220,7 @@ async function loadReport() {
       <td class="num">${n(x.errors)}</td><td class="num">${fmtBytes(x.bytes)}</td></tr>`).join('') : '<tr><td class="empty">No runs yet.</td></tr>';
   $('largest').innerHTML = r.largest.length ? `<tr><th>File</th><th>Type</th><th class="num">Size</th><th>Destination</th></tr>` + r.largest.map(x =>
     `<tr><td>${esc(x.filename)}</td><td>${x.type === 'VIDEO' ? 'Video' : 'Photo'}</td><td class="num">${fmtBytes(x.size)}</td>
-     <td style="color:var(--text3); font-family:var(--mono); font-size:12px">${r.dest === 'nextcloud' ? esc(x.dest) : 'Google Photos'}</td></tr>`).join('')
+     <td style="color:var(--text3); font-family:var(--mono); font-size:12px">${isFileDest(r.dest) ? esc(x.dest) : 'Google Photos'}</td></tr>`).join('')
     : '<tr><td class="empty">Nothing uploaded yet.</td></tr>';
 }
 

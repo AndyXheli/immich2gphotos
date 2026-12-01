@@ -1,6 +1,6 @@
 # Immich Migrator
 
-A self-hosted web app that copies your Immich library – photos, videos, albums and original dates – to **Google Photos** or **Nextcloud**.
+A self-hosted web app that copies your Immich library – photos, videos, albums and original dates – to **Google Photos**, **Nextcloud** or **Synology Photos**.
 
 - **Multiple migrations**, each with its own Immich account, destination, options and progress
 - **Google Photos**: uploads via the Photos Library API and recreates albums
@@ -17,6 +17,14 @@ A self-hosted web app that copies your Immich library – photos, videos, albums
 4. Files with the same name and size already in the target folder are skipped, so photos uploaded earlier (e.g. by the iOS app) aren't duplicated. Different files with the same name get a suffix – nothing is ever overwritten.
 5. **Live Photos**: with *Include Live Photo videos* on, the video half of each Live Photo is saved next to the photo with the same name (`IMG_1234.HEIC` + `IMG_1234.MOV`). The app then links each pair with Nextcloud's `metadata-files-live-photo` property (Nextcloud 28+, the same link the Nextcloud mobile apps set), so the Files and Photos apps show one Live Photo and hide the separate video. Memories pairs them too. Google Photos can't pair them over its API, so Google migrations upload the still only.
 6. Large uploads: if Nextcloud is behind a reverse proxy, allow large request bodies (Nginx Proxy Manager: `client_max_body_size 0;`). Files over 100 MB are sent in 50 MB chunks.
+
+## Synology Photos setup
+1. New migration → **Synology Photos** → enter the DSM address (e.g. `https://nas.example.com:5001`), username and password → **Save & test**.
+2. With 2-step verification, enter a current code once. The NAS remembers this app as a trusted device after that.
+3. Folder: `/home/Photos` is your Synology Photos **personal space** (needs DSM → User Home enabled). Files go into `YEAR/MONTH` under it. Albums only work for folders inside `/home/Photos`.
+4. Uploads use File Station. Synology Photos indexes new files on its own. Albums are built from indexed photos, so a photo still being indexed is added to its album on the next run.
+5. **Build albums** works here too: point the folder at where your files already are (e.g. `/home/Photos/MobileBackup`).
+6. Live Photos: the video is saved next to the photo with the same name.
 
 ## Keeping it in sync (incremental)
 Each migration has an **Automatic sync** card (Setup tab): every N hours or daily at a set time. After the first full run, scheduled runs only ask Immich for items added or changed since the last successful sync, so they're quick. Files that failed earlier are retried, and new album photos are added. **Sync now** runs one immediately. The run history marks each run as full or incremental, and whether the schedule started it. Daily times use the container's timezone (`TZ`).
