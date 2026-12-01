@@ -807,6 +807,10 @@ class Migrator:
             return
         self.stage("Uploading")
 
+        lim = getattr(gp, "limiter", None)
+        if lim is not None:
+            lim.limit = lim.max = max(1, min(int(self._opt_workers), 16))
+            lim.on_change = lambda msg, lvl: self.log(msg, lvl, "upload")
         tmpdir = tempfile.mkdtemp(prefix="immich_mig_")
         pending = []
         dest_word = "Nextcloud" if self.status["dest"] == "nextcloud" else "Google Photos"

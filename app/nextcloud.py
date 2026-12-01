@@ -38,6 +38,46 @@ def _when(a):
     return None
 
 
+class AdaptiveLimit:
+    """Caps simultaneous uploads; shrinks when Nextcloud times out, grows back after a run of successes."""
+
+    def __init__(self, limit=16, floor=2):
+        self.limit, self.max, self.floor = limit, limit, floor
+        self.active, self.ok_streak = 0, 0
+        self.cv = threading.Condition()
+        self.on_change = None
+
+    def __enter__(self):
+        with self.cv:
+            while self.active >= self.limit:
+                self.cv.wait()
+            self.active += 1
+
+    def __exit__(self, *exc):
+        with self.cv:
+            self.active -= 1
+            self.cv.notify_all()
+
+    def timeout_hit(self):
+        with self.cv:
+            new = max(self.floor, self.limit // 2)
+            changed, self.limit, self.ok_streak = new != self.limit, new, 0
+        if changed and self.on_change:
+            self.on_change(f"Nextcloud is timing out - slowing down to {new} uploads at a time", "warn")
+
+    def success(self):
+        with self.cv:
+            self.ok_streak += 1
+            if self.limit < self.max and self.ok_streak >= 40:
+                self.limit, self.ok_streak = self.limit + 1, 0
+                self.cv.notify_all()
+                grew = self.limit
+            else:
+                grew = None
+        if grew and self.on_change:
+            self.on_change(f"Nextcloud is keeping up again - {grew} uploads at a time", "info")
+
+
 class Nextcloud:
     kind = "nextcloud"
     max_sizes = None
@@ -56,21 +96,24 @@ class Nextcloud:
         self._listings = {}                       # dir -> {name: size}
         self._fileids = {}                        # rel path -> numeric file id
         self.live_supported = True
+        self.limiter = AdaptiveLimit()
         self._known_dirs = set()
         self._lock = threading.Lock()
         self._dir_locks = collections.defaultdict(threading.RLock)
 
     # ----------------------------------------------------------------- http
     def _req(self, method, url, ok=(200, 201, 204, 207), timeout=600, **kw):
-        delay = 3
-        for attempt in range(6):
+        delay = 5 if method in ("PUT", "MOVE") else 3
+        for attempt in range(8):
             data = kw.get("data")
             if hasattr(data, "seek"):
                 data.seek(0)
             try:
                 r = self.s.request(method, url, timeout=timeout, **kw)
-            except requests.ConnectionError as e:
-                if attempt == 5:
+            except (requests.ConnectionError, requests.Timeout) as e:
+                if method in ("PUT", "MOVE"):
+                    self.limiter.timeout_hit()
+                if attempt == 7:
                     raise RuntimeError(f"Nextcloud unreachable: {e}")
                 time.sleep(delay)
                 delay = min(delay * 2, 60)
@@ -81,9 +124,11 @@ class Nextcloud:
                 raise DestinationFatal("Nextcloud rejected the login. Check the username and app password.")
             if r.status_code == 507:
                 raise DestinationFatal("Nextcloud storage is full (507 Insufficient Storage).")
-            if r.status_code in (423, 429) or r.status_code >= 500:
+            if r.status_code in (408, 423, 429) or r.status_code >= 500:
+                if r.status_code in (408, 504) and method in ("PUT", "MOVE"):
+                    self.limiter.timeout_hit()     # server couldn't receive the body in time
                 time.sleep(delay)
-                delay = min(delay * 2, 60)
+                delay = min(delay * 2, 120)
                 continue
             return r
         return r
@@ -185,7 +230,9 @@ class Nextcloud:
                 return ExistingToken(rel)
             listing[name] = -2                # reserved (in flight)
         try:
-            self._put(path, size, rel, a)
+            with self.limiter:
+                self._put(path, size, rel, a)
+            self.limiter.success()
         except Exception:
             with self._dir_locks[d]:
                 listing.pop(name, None)
