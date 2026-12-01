@@ -560,7 +560,8 @@ def google_disconnect(jid: str):
     return {"ok": True}
 
 
-OPTION_KEYS = ("scope", "include_archived", "recreate_albums", "album_ids", "workers", "live_photos", "organize_only")
+OPTION_KEYS = ("scope", "include_archived", "recreate_albums", "album_ids", "workers", "live_photos", "organize_only",
+               "google_live", "test_limit")
 
 
 class LaunchError(Exception):
@@ -611,7 +612,8 @@ def on_run_finished(job, st):
 def incremental_opts(job, trigger):
     c = job.cfg
     opts = dict(c.get("options") or {"scope": "all"})
-    opts.pop("organize_only", None)
+    for k in ("organize_only", "test_limit", "google_live"):   # never run tests/experiments on a schedule
+        opts.pop(k, None)
     if c.get("last_sync") and (c.get("schedule") or {}).get("incremental", True):
         since = c["last_sync"] - 600              # 10-minute overlap; already-done files are skipped anyway
         opts["since"] = datetime.datetime.fromtimestamp(since, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")

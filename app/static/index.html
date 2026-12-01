@@ -503,6 +503,12 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
             <span class="spacer"></span>
             <label class="check">Parallel uploads <input type="number" id="optWorkers" value="4" min="1" max="16" style="width:72px"></label>
           </div>
+          <div class="organize hidden" id="gLiveWrap"><label class="row" style="flex-wrap:nowrap; align-items:flex-start; cursor:pointer">
+            <input type="checkbox" id="optGLive" onchange="scopeChanged()" style="margin-top:3px; accent-color:var(--accent)">
+            <span><b>Experimental: upload Live Photos as Live Photos</b> <span class="pill warn plain" style="margin-left:6px">Test</span>
+            <span class="hint" style="display:block; margin:2px 0 0">Sends each Live Photo's photo and video to Google together. Google doesn't document this, so try a few first and check the Google Photos app for the LIVE badge. If it doesn't pair them, you'll see the video as a separate short clip.</span></span></label>
+            <div class="row" id="gLiveTestRow" style="margin:10px 0 0 26px"><label class="check">Test on only <input type="number" id="optTestLimit" value="5" min="0" max="500" style="width:72px"> Live Photos</label>
+              <span class="hint" style="margin:0">(0 = all)</span></div></div>
           <label class="organize hidden" id="organizeWrap"><span class="row" style="flex-wrap:nowrap; align-items:flex-start">
             <input type="checkbox" id="optOrganize" onchange="scopeChanged()" style="margin-top:3px; accent-color:var(--accent)">
             <span><b>Files are already on Nextcloud – just build the albums</b>
@@ -755,17 +761,20 @@ async function start(dry) {
   const label = { all: 'all your photos', library: 'only photos not in albums', albums: 'albums only' }[sc];
   if (sc === 'albums' && jobAlbums[current]?.selected?.length === 0) return toast('Select at least one album', 'err');
   if (!dry && organizeOn() && !confirm(`Build ${cnt ? n(cnt.v) + ' photos into ' : ''}albums from files already on ${J.dest_label}? Nothing will be uploaded.`)) return;
-  if (!dry && !organizeOn() && !confirm(`Upload ${label}${cnt ? ` (${cnt.approx ? 'up to ' : ''}${n(cnt.v)} items)` : ''} to ${J.dest_label}?`)) return;
+  if (!dry && gLiveOn() && +$('optTestLimit').value > 0) {
+    if (!confirm(`Live Photo test: upload ${$('optTestLimit').value} Live Photo(s) (photo + video together) to ${J.dest_label}? Nothing else is uploaded in this run.`)) return;
+  } else if (!dry && !organizeOn() && !confirm(`Upload ${label}${cnt ? ` (${cnt.approx ? 'up to ' : ''}${n(cnt.v)} items)` : ''} to ${J.dest_label}?`)) return;
   const others = G.jobs.filter(x => x.running && x.id !== current && x.dest === 'google' && J.dest === 'google');
   if (!dry && others.length && !confirm(`${others.length} other Google migration(s) are running and share the same daily quota. Start anyway?`)) return;
   try {
     await api(JP('/start'), { method: 'POST', body: JSON.stringify({ dry_run: dry, scope: sc, include_archived: $('optArchived').checked,
       recreate_albums: sc !== 'library' && $('optAlbums').checked, live_photos: J.dest === 'nextcloud' && $('optLive').checked && !organizeOn(),
-      organize_only: organizeOn(), album_ids: sc === 'library' ? null : (jobAlbums[current]?.selected ?? null),
+      organize_only: organizeOn(), google_live: gLiveOn(), test_limit: gLiveOn() ? +$('optTestLimit').value : 0, album_ids: sc === 'library' ? null : (jobAlbums[current]?.selected ?? null),
       workers: +$('optWorkers').value }) });
     toast(dry ? 'Dry run started' : 'Migration started', 'ok'); logState.reset(); showTab('overview'); refreshJob();
   } catch (e) { toast(e.message, 'err'); if (/connect|not set|immich/i.test(e.message)) showTab('setup'); }
 }
+const gLiveOn = () => J?.dest === 'google' && $('optGLive').checked;
 const organizeOn = () => J?.dest === 'nextcloud' && scope() === 'albums' && $('optOrganize').checked;
 async function syncNow() {
   try { await api(JP('/sync'), { method: 'POST' }); toast('Incremental sync started', 'ok'); logState.reset(); showTab('overview'); refreshJob(); }
@@ -845,6 +854,8 @@ function scopeChanged() {
   $('albumRow').querySelector('button').textContent = sc === 'albums' ? 'Choose albums…' : 'Choose albums to recreate…';
   $('organizeWrap').classList.toggle('hidden', !(J?.dest === 'nextcloud' && sc === 'albums'));
   const org = organizeOn();
+  $('gLiveWrap').classList.toggle('hidden', J?.dest !== 'google');
+  $('gLiveTestRow').classList.toggle('hidden', !$('optGLive').checked);
   $('liveWrap').classList.toggle('hidden', J?.dest !== 'nextcloud' || org);
   renderCounts();
 }
@@ -901,6 +912,7 @@ function renderJob(j) {
     const o = j.options || {}, sc0 = o.scope || (o.albums_only ? 'albums' : 'all');
     document.querySelector(`input[name=scope][value=${sc0}]`).checked = true;
     $('optArchived').checked = !!o.include_archived; $('optLive').checked = o.live_photos !== false; $('optOrganize').checked = !!o.organize_only;
+    $('optGLive').checked = !!o.google_live; $('optTestLimit').value = o.test_limit ?? 5;
     const sc = j.schedule; $('schedOn').checked = !!sc.enabled; $('schedMode').value = sc.mode || 'interval'; $('schedHours').value = String(sc.hours || 6);
     $('schedTime').value = sc.time || '03:00'; $('schedIncr').checked = sc.incremental !== false; schedModeChanged(); $('optAlbums').checked = o.recreate_albums !== false; $('optWorkers').value = o.workers || 4;
     jobAlbums[j.id] ||= { loaded: false, selected: o.album_ids || null };
@@ -919,6 +931,8 @@ function renderJob(j) {
   $('recreateLabel').textContent = j.dest === 'nextcloud' ? 'Create Nextcloud Photos albums' : 'Recreate albums in Google Photos';
   $('liveWrap').classList.toggle('hidden', j.dest !== 'nextcloud' || organizeOn());
   $('organizeWrap').classList.toggle('hidden', !(j.dest === 'nextcloud' && scope() === 'albums'));
+  $('gLiveWrap').classList.toggle('hidden', j.dest !== 'google');
+  if (gLiveOn() && +$('optTestLimit').value > 0 && !m.running) $('startLabel').textContent = `Test ${$('optTestLimit').value} Live Photos`;
   const sc = j.schedule;
   $('autoChip').classList.toggle('hidden', !sc.enabled);
   $('autoChip').innerHTML = sc.enabled ? `${icon('i-clock')} Auto · ${sc.mode === 'daily' ? 'daily ' + sc.time : 'every ' + sc.hours + 'h'}${j.next_run && !m.running ? ' · next ' + until(j.next_run) : ''}` : '';

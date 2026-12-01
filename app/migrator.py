@@ -679,6 +679,18 @@ class Migrator:
                 assets += motion
             for m in live_motion_parts(assets):
                 self.state.q("INSERT OR IGNORE INTO live_links(motion_id, still_id) VALUES(?,?)", m["id"], m["_live_of"])
+        elif opts.get("google_live") and self.status["dest"] == "google":
+            stills = [a for a in assets if a.get("livePhotoVideoId")]
+            limit = int(opts.get("test_limit") or 0)
+            if limit:
+                stills = [a for a in stills if self.state.asset_status(a["id"]) not in ("done", "dup", "skipped", "existing")][:limit]
+                assets = list(stills)
+                self.log(f"Live Photo TEST: only {len(stills)} Live Photo(s) will be uploaded in this run", "warn", "live")
+            motion_by = {m["_live_of"]: m for m in live_motion_parts(stills)}
+            for a in stills:
+                a["_pair_motion"] = motion_by.get(a["id"])
+            self.log(f"Experimental: the photo and video of {len(stills)} Live Photo(s) are sent to Google together in "
+                     f"the same request - check Google Photos for the LIVE badge", "warn", "live")
         elif opts.get("live_photos"):
             self.log("Live Photo videos are only uploaded to Nextcloud - Google Photos can't pair them", cat="scan")
         photos = sum(1 for a in assets if a.get("type") != "VIDEO")
@@ -800,7 +812,10 @@ class Migrator:
         dest_word = "Nextcloud" if self.status["dest"] == "nextcloud" else "Google Photos"
 
         def flush():
-            batch, pending[:] = pending[:BATCH], pending[BATCH:]
+            cut = BATCH
+            if len(pending) > cut and pending[cut - 1][1].get("_pair_motion"):
+                cut -= 1                       # keep a Live Photo's photo + video in the same request
+            batch, pending[:] = pending[:cut], pending[cut:]
             if not batch:
                 return
             uploads = [(t, a, sz) for t, a, sz in batch if not getattr(t, "existing", False)]
@@ -813,6 +828,17 @@ class Migrator:
                 return
             results = gp.batch_create([(t, a["originalFileName"], a.get("_desc")) for t, a, _ in uploads])
             by_token = {r.get("uploadToken"): r for r in results}
+            for t, a, _ in uploads:
+                pm = a.get("_pair_motion")
+                if not pm:
+                    continue
+                mt = next((t2 for t2, a2, _ in uploads if a2 is pm), None)
+                rs, rm = by_token.get(t, {}), by_token.get(mt, {})
+                desc = lambda r: (f"media item …{r['mediaItem']['id'][-8:]} ({r['mediaItem'].get('mimeType', '?')})"
+                                  if r.get("mediaItem") else f"not created: {json.dumps(r.get('status', {}))[:120]}")
+                same = rs.get("mediaItem") and rm.get("mediaItem") and rs["mediaItem"]["id"] == rm["mediaItem"]["id"]
+                self.log(f"Live Photo {a['originalFileName']}: photo → {desc(rs)}; video {pm['originalFileName']} → {desc(rm)}"
+                         + (" - Google merged them into one item" if same else ""), "info", "live", a["originalFileName"])
             for token, a, sz in uploads:
                 r = by_token.get(token, {})
                 if r.get("mediaItem"):
@@ -857,6 +883,21 @@ class Migrator:
                     self.inc("bytes", size)
                     self.rate.append((time.time(), size))
                 a["_desc"] = ((a.get("exifInfo") or {}).get("description") or "")[:1000]
+                pm = a.get("_pair_motion")
+                if pm and not getattr(token, "existing", False):
+                    mpath = path + ".motion"
+                    try:
+                        wset(stage="Downloading Live Photo video", file=f"{name} + {pm['originalFileName']}")
+                        immich.download(pm["id"], mpath, self.stop_event)
+                        msize = os.path.getsize(mpath)
+                        wset(stage=f"Uploading Live Photo video to {dest_word}")
+                        mtoken = gp.upload(mpath, pm)
+                        self.inc("bytes", msize)
+                        self.rate.append((time.time(), msize))
+                    finally:
+                        if os.path.exists(mpath):
+                            os.remove(mpath)
+                    return [(token, a, size), (mtoken, pm, msize)]
                 return token, size
             finally:
                 with self.lock:
@@ -877,8 +918,12 @@ class Migrator:
                 fut = next(as_completed(futures))
                 a = futures.pop(fut)
                 try:
-                    token, size = fut.result()
-                    pending.append((token, a, size))
+                    res = fut.result()
+                    if isinstance(res, list):
+                        pending.extend(res)
+                    else:
+                        token, size = res
+                        pending.append((token, a, size))
                 except Stopped:
                     pass
                 except QuotaExhausted:
