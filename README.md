@@ -1,6 +1,6 @@
 # Immich Migrator
 
-A self-hosted web app that copies your Immich library – photos, videos, albums and original dates – to **Google Photos**, **Nextcloud** or **Synology Photos**.
+A self-hosted web app that migrates a photo library – photos, videos, albums, Live Photos and original dates – **from** Immich, Nextcloud, Synology Photos or a Google Takeout / any folder **to** Google Photos, Nextcloud or Synology Photos.
 
 - **Multiple migrations**, each with its own Immich account, destination, options and progress
 - **Google Photos**: uploads via the Photos Library API and recreates albums
@@ -17,6 +17,16 @@ A self-hosted web app that copies your Immich library – photos, videos, albums
 4. Files with the same name and size already in the target folder are skipped, so photos uploaded earlier (e.g. by the iOS app) aren't duplicated. Different files with the same name get a suffix – nothing is ever overwritten.
 5. **Live Photos**: with *Include Live Photo videos* on, the video half of each Live Photo is saved next to the photo with the same name (`IMG_1234.HEIC` + `IMG_1234.MOV`). The app then links each pair with Nextcloud's `metadata-files-live-photo` property (Nextcloud 28+, the same link the Nextcloud mobile apps set), so the Files and Photos apps show one Live Photo and hide the separate video. Memories pairs them too. Google Photos can't pair them over its API, so Google migrations upload the still only.
 6. Large uploads: if Nextcloud is behind a reverse proxy, allow large request bodies (Nginx Proxy Manager: `client_max_body_size 0;`). Files over 100 MB are sent in 50 MB chunks.
+
+## Sources
+| Source | What it reads |
+|---|---|
+| **Immich** | Library and albums through the API key of one Immich user |
+| **Nextcloud** | Every photo/video under a folder (WebDAV), Nextcloud Photos albums, Live Photo links, original dates when Nextcloud has them |
+| **Synology Photos** | Your Photos personal space through File Station, Synology Photos albums and capture dates. Supports 2-step sign-in |
+| **Takeout / Folder** | Any folder mounted into the container at `/import` (see the stack file). **Google Takeout** is detected automatically: dates and descriptions come from the JSON sidecars, album folders become albums, and photos that appear in both a year folder and an album are copied once. A photo and a video with the same name (HEIC/JPG + MOV/MP4) become a Live Photo. Works for iCloud exports, old drives and SMB/NFS mounts too. Optionally, subfolders can become albums |
+
+Google Photos can't be a source: since March 2025 its API only lets apps read photos they uploaded themselves. Use **Google Takeout** instead.
 
 ## Synology Photos setup
 1. New migration → **Synology Photos** → enter the DSM address (e.g. `https://nas.example.com:5001`), username and password → **Save & test**.

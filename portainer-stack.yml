@@ -17,6 +17,8 @@ services:
       TZ: ${TZ:-UTC}
     volumes:
       - immich2gphotos-data:/data
+      # Optional: a folder to migrate FROM (Google Takeout, iCloud export, old drive...) - read-only
+      # - /path/on/host/takeout:/import:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=5)"]
       interval: 60s

@@ -82,6 +82,7 @@ class Synology:
         headers = {"X-SYNO-TOKEN": self.token} if self.token else {}
         url = f"{self.base_url}/webapi/{info.get('path', 'entry.cgi')}"
         delay = 3
+        r = None
         for attempt in range(6):
             try:
                 r = (self.s.post(url, data=q, headers=headers, timeout=300) if http == "post"
@@ -105,7 +106,7 @@ class Synology:
                 retry = False
                 continue
             return d
-        return d
+        raise RuntimeError(f"Synology request failed after retries ({api}.{method}, HTTP {getattr(r, 'status_code', '?')})")
 
     # ----------------------------------------------------------------- info
     def test(self):

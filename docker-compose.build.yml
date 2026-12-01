@@ -7,6 +7,8 @@ services:
       - "8080:8080"
     volumes:
       - ./data:/data
+      # Optional: a folder to migrate FROM (Google Takeout, iCloud export, old drive...) - read-only
+      # - /path/on/host/takeout:/import:ro
     environment:
       # Must match how you open the app in the browser.
       # Google only allows http:// for localhost - use an https domain (e.g. via Nginx Proxy Manager) otherwise.

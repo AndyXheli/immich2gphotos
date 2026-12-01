@@ -22,6 +22,9 @@ import time
 from migrator import SCOPES, DestinationFatal, GPhotos, Immich, Migrator, count_library
 from nextcloud import LAYOUTS, Nextcloud
 from synology import Synology
+from sources import FolderSource, NextcloudSource, SynologySource
+
+SOURCE_NAMES = {"immich": "Immich", "nextcloud": "Nextcloud", "synology": "Synology Photos", "folder": "Folder / Takeout"}
 
 DATA = os.environ.get("DATA_DIR", "/data")
 # Optional env overrides - everything can be configured in the UI.
@@ -87,7 +90,7 @@ class Job:
     def start_count(self):
         if self.counts.get("status") == "running":
             return
-        immich = self.immich()
+        immich = self.source()
         self.counts = {"status": "running", "started": time.time()}
 
         def run():
@@ -177,12 +180,54 @@ class Job:
             raise HTTPException(400, "Immich URL and API key are not set for this migration")
         return Immich(c["immich_url"], c["immich_key"], verify=c.get("verify_tls", True))
 
+    @property
+    def src(self):
+        return self.cfg.get("source", "immich")
+
+    def source(self, otp=None):
+        """The configured source (Immich, Nextcloud, Synology Photos or a mounted folder)."""
+        c, t = self.cfg, self.src
+        if t == "nextcloud":
+            if not (c.get("src_nc_url") and c.get("src_nc_user") and c.get("src_nc_pass")):
+                raise HTTPException(400, "Nextcloud source URL, username and app password are not set")
+            return NextcloudSource(c["src_nc_url"], c["src_nc_user"], c["src_nc_pass"], c.get("src_nc_folder", "Photos"),
+                                   verify=c.get("src_nc_verify_tls", True))
+        if t == "synology":
+            if not (c.get("src_syn_url") and c.get("src_syn_user") and c.get("src_syn_pass")):
+                raise HTTPException(400, "Synology source address, username and password are not set")
+            syn = Synology(c["src_syn_url"], c["src_syn_user"], c["src_syn_pass"], c.get("src_syn_folder", "/home/Photos"),
+                           verify=c.get("src_syn_verify_tls", True), device_id=c.get("src_syn_did"), otp=otp,
+                           on_device_id=lambda did: self.update(src_syn_did=did))
+            return SynologySource(syn)
+        if t == "folder":
+            return FolderSource(c.get("src_folder_path") or "/import", bool(c.get("src_folder_albums")))
+        return self.immich()
+
+    def source_configured(self):
+        c, t = self.cfg, self.src
+        if t == "immich":
+            return bool(c.get("immich_url") and c.get("immich_key"))
+        return bool(c.get("src_ok"))
+
+    def source_label(self):
+        c, t = self.cfg, self.src
+        if t == "nextcloud" and c.get("src_nc_url"):
+            return f"{c.get('src_nc_user')} @ {urlparse(c['src_nc_url']).hostname}"
+        if t == "synology" and c.get("src_syn_url"):
+            return f"{c.get('src_syn_user')} @ {urlparse(c['src_syn_url']).hostname}"
+        if t == "folder":
+            return c.get("src_folder_path") or "/import"
+        if t == "immich" and c.get("immich_url"):
+            return urlparse(c["immich_url"]).netloc
+        return f"{SOURCE_NAMES[t]} – not set up"
+
     def summary(self):
         c, m = self.cfg, self.migrator.snapshot()
         st = m["stats"]
         return {"id": self.id, "name": c.get("name", "Migration"), "created": c.get("created", 0),
                 "immich_url": c.get("immich_url", ""), "google_email": c.get("google_email", ""),
                 "dest": self.dest, "dest_label": self.dest_label(),
+                "source": self.src, "source_label": self.source_label(),
                 "schedule_on": bool((c.get("schedule") or {}).get("enabled")), "next_run": c.get("next_run"),
                 "last_sync": c.get("last_sync"),
                 "google_connected": self.dest_connected(),
@@ -426,6 +471,9 @@ async def create_job(request: Request):
         c = src.cfg
         extra = {k: c.get(k) for k in ("immich_url", "immich_key", "verify_tls")}
     extra["dest"] = body.get("dest") if body.get("dest") in ("nextcloud", "synology") else "google"
+    extra["source"] = body.get("source") if body.get("source") in SOURCE_NAMES else "immich"
+    if src and src.src == extra["source"] and extra["source"] != "immich":
+        extra.update({k: v for k, v in src.cfg.items() if k.startswith("src_")})
     return {"id": new_job(name[:80], **extra).id}
 
 
@@ -442,6 +490,14 @@ def job_state(jid: str):
             "google_connected": bool(creds and creds.refresh_token),
             "google_email": c.get("google_email", ""),
             "dest": job.dest, "dest_label": job.dest_label(), "dest_connected": job.dest_connected(),
+            "source": job.src, "source_label": job.source_label(), "source_ok": job.source_configured(),
+            "src": {"nc_url": c.get("src_nc_url", ""), "nc_user": c.get("src_nc_user", ""), "nc_pass_set": bool(c.get("src_nc_pass")),
+                    "nc_folder": c.get("src_nc_folder", "Photos"), "nc_verify_tls": c.get("src_nc_verify_tls", True),
+                    "syn_url": c.get("src_syn_url", ""), "syn_user": c.get("src_syn_user", ""), "syn_pass_set": bool(c.get("src_syn_pass")),
+                    "syn_folder": c.get("src_syn_folder", "/home/Photos"), "syn_verify_tls": c.get("src_syn_verify_tls", True),
+                    "syn_device_saved": bool(c.get("src_syn_did")),
+                    "folder_path": c.get("src_folder_path", "/import"), "folder_albums": bool(c.get("src_folder_albums")),
+                    "info": c.get("src_info", {})},
             "has_progress": bool(job.migrator.state.stats()),
             "nextcloud": {"url": c.get("nc_url", ""), "user": c.get("nc_user", ""),
                           "pass_set": bool(c.get("nc_pass")), "folder": c.get("nc_folder", "Photos"),
@@ -577,6 +633,7 @@ def delete_job(jid: str):
 def immich_test(jid: str):
     try:
         me = get_job(jid).immich().me()
+        get_job(jid).update(src_ok=True)
         return {"ok": True, "user": me.get("name") or me.get("email")}
     except HTTPException:
         raise
@@ -587,13 +644,79 @@ def immich_test(jid: str):
 @app.get("/api/jobs/{jid}/immich/albums")
 def immich_albums(jid: str):
     try:
-        albums = get_job(jid).immich().albums()
+        albums = get_job(jid).source().albums()
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(400, str(e))
     return sorted(({"id": a["id"], "name": a.get("albumName") or "Untitled",
                     "count": a.get("assetCount", 0)} for a in albums), key=lambda a: a["name"].lower())
+
+
+@app.post("/api/jobs/{jid}/source")
+async def set_source(jid: str, request: Request):
+    job, body = get_job(jid), await request.json()
+    t = body.get("source") if body.get("source") in SOURCE_NAMES else "immich"
+    if t != job.src and job.migrator.state.stats():
+        raise HTTPException(409, "This migration already copied files. Create a new migration for a different source.")
+    if t != job.src:
+        job.counts = {"status": "none"}
+        if os.path.exists(job.counts_path):
+            os.remove(job.counts_path)
+    job.update(source=t, src_ok=False if t != "immich" else job.cfg.get("src_ok", False))
+    return {"ok": True}
+
+
+@app.post("/api/jobs/{jid}/source/config")
+async def source_config(jid: str, request: Request):
+    job, body = get_job(jid), await request.json()
+    c, t = job.cfg, job.src
+    if t == "nextcloud":
+        if "url" in body:
+            url = body["url"].strip().rstrip("/")
+            c["src_nc_url"] = re.sub(r"/(index\.php.*|apps/.*|remote\.php.*)$", "", url if url.startswith("http") else "https://" + url)
+        for k in ("user", "folder"):
+            if k in body:
+                c[f"src_nc_{k}"] = (body[k] or "").strip().strip("/") if k == "folder" else (body[k] or "").strip()
+        if body.get("password"):
+            c["src_nc_pass"] = body["password"].strip()
+        if "verify_tls" in body:
+            c["src_nc_verify_tls"] = bool(body["verify_tls"])
+    elif t == "synology":
+        if "url" in body:
+            url = body["url"].strip().rstrip("/")
+            c["src_syn_url"] = re.sub(r"/(webapi|photo|#).*$", "", url if url.startswith("http") else "https://" + url)
+        for k in ("user", "folder"):
+            if k in body:
+                c[f"src_syn_{k}"] = (body[k] or "").strip()
+        c["src_syn_folder"] = "/" + (c.get("src_syn_folder") or "/home/Photos").strip("/")
+        if body.get("password"):
+            c["src_syn_pass"] = body["password"]
+            c.pop("src_syn_did", None)
+        if "verify_tls" in body:
+            c["src_syn_verify_tls"] = bool(body["verify_tls"])
+    elif t == "folder":
+        if "path" in body:
+            c["src_folder_path"] = "/" + (body["path"] or "/import").strip().strip("/")
+        if "folders_as_albums" in body:
+            c["src_folder_albums"] = bool(body["folders_as_albums"])
+    else:
+        raise HTTPException(400, "Use the Immich settings for an Immich source")
+    c["src_ok"] = False
+    job.save(c)
+    try:
+        info = job.source(otp=(body.get("otp") or "").strip() or None).test()
+    except HTTPException:
+        raise
+    except DestinationFatal as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:
+        raise HTTPException(400, f"Couldn't connect to the source: {e}")
+    job.counts = {"status": "none"}
+    if os.path.exists(job.counts_path):
+        os.remove(job.counts_path)
+    job.update(src_ok=True, src_info=info)
+    return {"ok": True, **info}
 
 
 @app.get("/api/jobs/{jid}/google/login")
@@ -631,9 +754,10 @@ class LaunchError(Exception):
 
 def launch(job, opts, trigger="manual"):
     """Start a run for a job. Raises LaunchError with an HTTP-ish status on problems."""
-    immich = job.immich()
+    immich = job.source()
     gp = None
     opts = dict(opts)
+    opts["source_name"] = SOURCE_NAMES.get(job.src, "Immich")
     opts["dest"], opts["trigger"] = job.dest, trigger
     if opts.get("dry_run") and job.dest in ("nextcloud", "synology") and job.dest_connected():
         gp = job.destination()        # read-only: lets the dry run check what's already there

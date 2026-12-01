@@ -256,6 +256,22 @@ class Immich:
     def me(self):
         return self.get("/users/me")
 
+    # --- generic source interface (all sources implement these) ---
+    kind = "immich"
+
+    def test(self):
+        me = self.me()
+        return {"user": me.get("name") or me.get("email")}
+
+    def library(self, include_archived, since=None, log=lambda *a, **k: None):
+        return read_library(self, include_archived, log, since=since)
+
+    def stats(self):
+        return self.get("/assets/statistics")
+
+    def asset(self, iid):
+        return self.get(f"/assets/{iid}")
+
     def search(self, extra=None):
         page = 1
         while page:
@@ -294,13 +310,20 @@ class Immich:
                     f.write(chunk)
 
 
-def live_motion_parts(assets):
-    """Synthetic entries for the hidden video half of Live Photos, named to sit next to the still
-    (IMG_1234.HEIC -> IMG_1234.MOV) so Nextcloud Memories pairs them."""
+def live_motion_parts(assets, lookup=None):
+    """Entries for the hidden video half of Live Photos. File-based sources know the real video file (lookup);
+    for Immich a synthetic entry named after the still (IMG_1234.HEIC -> IMG_1234.MOV) is used."""
     out = []
     for a in assets:
         vid = a.get("livePhotoVideoId")
         if not vid:
+            continue
+        real = lookup(vid) if lookup else None
+        if real:
+            m = dict(real)
+            m["_live_of"] = a["id"]
+            m["visibility"] = "hidden"
+            out.append(m)
             continue
         stem = os.path.splitext(a.get("originalFileName") or a["id"])[0]
         exif = a.get("exifInfo") or {}
@@ -349,7 +372,7 @@ def read_library(immich, include_archived, log=lambda *a, **k: None, since=None)
 
 def count_library(immich):
     """Counts for the UI: library totals, archived, album coverage, per-album sizes."""
-    lib = [a for a in read_library(immich, True) if wanted(a, True)]
+    lib = [a for a in immich.library(True) if wanted(a, True)]
     active = [a for a in lib if wanted(a, False)]
     archived = len(lib) - len(active)
     albums, in_album = [], set()
@@ -364,8 +387,9 @@ def count_library(immich):
     lib_ids = {a["id"] for a in lib}
     server = {}
     try:   # Immich's own numbers, to cross-check what we read
-        st = immich.get("/assets/statistics")
-        server = {"server_images": st.get("images"), "server_videos": st.get("videos"), "server_total": st.get("total")}
+        st = immich.stats()
+        if st:
+            server = {"server_images": st.get("images"), "server_videos": st.get("videos"), "server_total": st.get("total")}
     except Exception:
         pass
     return {**server,
@@ -540,6 +564,7 @@ class Migrator:
         self.stop_event.clear()
         self._limits = None if opts.get("dest") in FILE_DESTS else (MAX_PHOTO, MAX_VIDEO)
         self._organize = bool(opts.get("organize_only")) and opts.get("dest") in FILE_DESTS
+        self._src_name = opts.get("source_name") or "Immich"
         self._reset_status("scanning")
         scope = opts.get("scope") or ("albums" if opts.get("albums_only") else "all")
         kind = "dry" if opts.get("dry_run") else ("incremental" if opts.get("since") else "full")
@@ -610,14 +635,14 @@ class Migrator:
                  f"{' + archived' if include_archived else ''}{' · albums on' if recreate_albums else ' · albums off'}",
                  cat="scan")
 
-        self.stage("Reading albums from Immich")
+        self.stage(f"Reading albums from {self._src_name}")
         all_albums = immich.albums()
         albums = [a for a in all_albums if a["id"] in selected] if selected and scope != "library" else all_albums
         album_assets = {}
         for n, al in enumerate(albums, 1):
             if self.stop_event.is_set():
                 raise Stopped()
-            self.stage(f"Reading albums from Immich ({n}/{len(albums)})")
+            self.stage(f"Reading albums from {self._src_name} ({n}/{len(albums)})")
             try:
                 items = immich.album_assets(al["id"])
             except RuntimeError as e:
@@ -636,16 +661,18 @@ class Migrator:
         else:
             since = opts.get("since")
             if since:
-                self.stage("Looking for new photos in Immich")
+                self.stage(f"Looking for new photos in {self._src_name}")
                 self.log(f"Incremental: looking for photos added or changed since {since[:16].replace('T', ' ')} UTC", cat="scan")
             else:
-                self.stage("Reading library from Immich")
-            assets = read_library(immich, include_archived, lambda m, lvl="info": self.log(m, lvl, "scan"), since=since)
+                self.stage(f"Reading library from {self._src_name}")
+            assets = immich.library(include_archived, since=since, log=lambda m, lvl="info": self.log(m, lvl, "scan"))
             if since:
                 retry = [i for i in self.state.error_ids() if i not in {a["id"] for a in assets}]
                 for iid in retry:
                     try:
-                        assets.append(immich.get(f"/assets/{iid}"))
+                        a = immich.asset(iid)
+                        if a:
+                            assets.append(a)
                     except Exception:
                         pass
                 if retry:
@@ -654,17 +681,17 @@ class Migrator:
             if since:
                 self.log(f"Found {lib_count} new or changed item(s)", cat="scan")
             try:
-                st = immich.get("/assets/statistics")
+                st = immich.stats() or {}
                 library = {"immich_images": st.get("images"), "immich_videos": st.get("videos"),
                            "immich_total": st.get("total")}
                 read_all = len([a for a in assets if wanted(a, True)])
                 if since:
                     pass   # incremental reads only new items - nothing to compare
                 elif include_archived and st.get("total") and read_all < st["total"] * 0.99:
-                    self.log(f"Immich reports {st['total']} items but only {read_all} were read - some may be missed",
+                    self.log(f"{self._src_name} reports {st['total']} items but only {read_all} were read - some may be missed",
                              "warn", "scan")
-                elif not since:
-                    self.log(f"Immich reports {st.get('images')} photos and {st.get('videos')} videos", cat="scan")
+                elif not since and st.get("total") is not None:
+                    self.log(f"{self._src_name} reports {st.get('images')} photos and {st.get('videos')} videos", cat="scan")
             except Exception:
                 pass
             in_alb = len([a for a in assets if a["id"] in album_assets])
@@ -684,13 +711,14 @@ class Migrator:
         assets = [a for a in assets if wanted(a, include_archived)]
         if opts.get("live_photos") and self.status["dest"] in FILE_DESTS:
             have = {a["id"] for a in assets}
-            motion = [m for m in live_motion_parts(assets) if m["id"] not in have]
+            lookup = immich.asset if getattr(immich, "kind", "immich") != "immich" else None
+            motion = [m for m in live_motion_parts(assets, lookup) if m["id"] not in have]
             if motion:
                 self.log(f"Including the video part of {len(motion)} Live Photos (saved next to each photo"
                          + (" and linked so Nextcloud shows them as Live Photos)" if self.status["dest"] == "nextcloud" else ")"),
                          cat="scan")
                 assets += motion
-            for m in live_motion_parts(assets):
+            for m in motion:
                 self.state.q("INSERT OR IGNORE INTO live_links(motion_id, still_id) VALUES(?,?)", m["id"], m["_live_of"])
         elif opts.get("google_live") and self.status["dest"] == "google":
             stills = [a for a in assets if a.get("livePhotoVideoId")]
@@ -891,7 +919,7 @@ class Migrator:
                 found = existing(a) if existing else None
                 if found:
                     return ExistingToken(found), (a.get("exifInfo") or {}).get("fileSizeInByte")
-                wset(stage="Downloading from Immich")
+                wset(stage=f"Downloading from {self._src_name}")
                 immich.download(a["id"], path, self.stop_event)
                 size = os.path.getsize(path)
                 wset(stage=f"Uploading to {dest_word}", size=size)
@@ -992,6 +1020,7 @@ class Migrator:
 
     _opt_workers = 4
     _organize = False
+    _src_name = "Immich"
 
     def _organize_existing(self, gp, todo, plan, dry):
         """Albums from files already on the destination: match, record, never upload."""
@@ -1046,8 +1075,8 @@ class Migrator:
 
     def _link_live_photos(self, gp):
         rows = self.state.q("""SELECT l.motion_id, s.gp_id, m.gp_id FROM live_links l
-                               JOIN assets s ON s.immich_id = l.still_id AND s.status IN ('done','existing')
-                               JOIN assets m ON m.immich_id = l.motion_id AND m.status IN ('done','existing')
+                               JOIN assets s ON s.immich_id = l.still_id AND s.status IN ('done','existing','dup')
+                               JOIN assets m ON m.immich_id = l.motion_id AND m.status IN ('done','existing','dup')
                                WHERE l.linked = 0""")
         if not rows:
             return

@@ -7,6 +7,8 @@ services:
       - "8080:8080"
     volumes:
       - immich2gphotos-data:/data
+      # Optional: a folder to migrate FROM (Google Takeout, iCloud export, old drive...) - read-only
+      # - /path/on/host/takeout:/import:ro
     environment:
       # Must match the address you open in the browser (and the Google OAuth redirect URI).
       # Google allows http:// only for localhost - otherwise use an https domain via your reverse proxy.

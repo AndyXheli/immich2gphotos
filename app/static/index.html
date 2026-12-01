@@ -259,7 +259,12 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .welcome .dests { text-align: left; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 #wz1.dests { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 #wizard .modal { width: min(760px, 100%); }
-#destPick.dests { grid-template-columns: repeat(3, minmax(0, 1fr)); } #destPick .dest { flex-direction: column; text-align: center; padding: 14px 8px; gap: 8px; }
+#destPick.dests { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#srcPick.dests { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 4px; }
+#srcPick .dest { flex-direction: column; text-align: center; padding: 12px 6px; gap: 6px; }
+#srcPick .dest .dicon { width: 34px; height: 34px; } #srcPick .dest b { font-size: 12.5px; }
+#wz0.dests { grid-template-columns: repeat(4, minmax(0, 1fr)); } #wz0 .dest.big { padding: 20px 10px; }
+.dest span { white-space: normal; overflow-wrap: anywhere; } #destPick .dest { flex-direction: column; text-align: center; padding: 14px 8px; gap: 8px; }
 #destPick .dest .dicon { width: 40px; height: 40px; }
 
 #toasts { position: fixed; bottom: 22px; right: 22px; display: grid; gap: 8px; z-index: 60; }
@@ -308,6 +313,10 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
       <path d="M11 20.5h26M11 28h26" stroke="#fff" stroke-opacity=".55" stroke-width="2"/>
       <circle cx="32" cy="16.2" r="1.5" fill="#7ee0a8"/><circle cx="32" cy="24.2" r="1.5" fill="#7ee0a8"/><circle cx="32" cy="32" r="1.5" fill="#fff" fill-opacity=".6"/>
       <path d="M15 16.2h9M15 24.2h9M15 32h9" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></symbol>
+    <linearGradient id="gFol" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f5b942"/><stop offset="1" stop-color="#e08a1e"/></linearGradient>
+    <symbol id="d-folder" viewBox="0 0 48 48"><rect width="48" height="48" rx="13" fill="url(#gFol)"/>
+      <path d="M11 16a3 3 0 0 1 3-3h7l3 3h10a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H14a3 3 0 0 1-3-3z" fill="#fff" fill-opacity=".2" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/>
+      <path d="M18 29l4-4 3 3 2-2 4 4" fill="none" stroke="#fff" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z" fill="currentColor" stroke="none"/></symbol>
     <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></symbol>
     <symbol id="i-flask" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6L4.5 18.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3"/><path d="M7 15h10"/></symbol>
@@ -335,7 +344,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 <div class="app">
   <aside>
     <div class="brand"><div class="logo"><svg class="i" style="width:18px;height:18px"><use href="#i-arrow"/></svg></div>
-      <div>Immich Migrator<small>Immich → Google · Nextcloud · Synology</small></div></div>
+      <div>Immich Migrator<small>Any photo library → anywhere</small></div></div>
     <div class="side-label">Migrations</div>
     <div class="jobs" id="jobList"></div>
     <div class="side-foot">
@@ -355,8 +364,8 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
           <svg style="width:64px;height:64px"><use href="#d-nextcloud"/></svg>
           <svg style="width:64px;height:64px"><use href="#d-synology"/></svg>
         </div>
-        <h1>Move your Immich library anywhere</h1>
-        <p>Copy every photo and video – with albums and original dates – to Google Photos, your own Nextcloud or a Synology NAS. Resumable, de-duplicated, fully logged.</p>
+        <h1>Move your photo library anywhere</h1>
+        <p>From Immich, Nextcloud, Synology or a Google Takeout to Google Photos, Nextcloud or Synology – every photo and video, with albums, Live Photos and original dates. Resumable, de-duplicated, fully logged.</p>
         <div class="dests">
           <button class="dest big" onclick="openWizard('google')"><svg class="dicon"><use href="#d-google"/></svg><div><b>Google Photos</b><span>Upload to a Google account, recreate albums</span></div></button>
           <button class="dest big" onclick="openWizard('nextcloud')"><svg class="dicon"><use href="#d-nextcloud"/></svg><div><b>Nextcloud</b><span>Dated folders via WebDAV, works with Memories</span></div></button>
@@ -371,7 +380,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
         <div class="titles">
           <input class="name-input" id="jobName" onchange="renameJob()" title="Click to rename">
           <div class="flow">
-            <span class="chip"><svg class="dicon"><use href="#d-immich"/></svg><span id="srcLabel">Immich</span></span>
+            <span class="chip"><svg class="dicon"><use id="srcIconUse" href="#d-immich"/></svg><span id="srcLabel">Immich</span></span>
             <svg class="i" style="color:var(--text3)"><use href="#i-arrow"/></svg>
             <span class="chip"><svg class="dicon"><use id="destIconUse" href="#d-google"/></svg><span id="destLabel"></span></span>
             <span id="phasePill" class="pill">idle</span>
@@ -440,14 +449,58 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
       <section id="tab-setup" class="stack hidden">
         <div class="grid2">
           <div class="card">
-            <h3><svg style="width:26px;height:26px"><use href="#d-immich"/></svg> Source · Immich <span id="immichPill" class="pill" style="margin-left:auto">Not tested</span></h3>
-            <p class="sub">One API key per Immich user. Create it in Immich → Account Settings → API Keys.</p>
-            <label class="f">Server URL</label><input type="text" id="immichUrl" placeholder="https://immich.example.com">
-            <label class="f">API key <span id="keyHint" style="color:var(--text3); font-weight:400"></span></label>
-            <input type="password" id="immichKey" placeholder="Paste to set or replace" autocomplete="off">
-            <div class="row" style="margin-top:14px">
-              <label class="check"><input type="checkbox" id="verifyTls" checked> Verify TLS certificate</label><span class="spacer"></span>
-              <button class="primary" onclick="saveImmich()">Save &amp; test</button>
+            <h3>Source <span id="immichPill" class="pill" style="margin-left:auto">Not tested</span></h3>
+            <p class="sub" id="srcLock">Where your photos are now.</p>
+            <div class="dests srcpick" id="srcPick">
+              <button class="dest" data-src="immich" onclick="setSource('immich')"><span class="tick"><svg class="i" style="width:12px;height:12px"><use href="#i-check"/></svg></span><svg class="dicon"><use href="#d-immich"/></svg><div><b>Immich</b></div></button>
+              <button class="dest" data-src="nextcloud" onclick="setSource('nextcloud')"><span class="tick"><svg class="i" style="width:12px;height:12px"><use href="#i-check"/></svg></span><svg class="dicon"><use href="#d-nextcloud"/></svg><div><b>Nextcloud</b></div></button>
+              <button class="dest" data-src="synology" onclick="setSource('synology')"><span class="tick"><svg class="i" style="width:12px;height:12px"><use href="#i-check"/></svg></span><svg class="dicon"><use href="#d-synology"/></svg><div><b>Synology</b></div></button>
+              <button class="dest" data-src="folder" onclick="setSource('folder')"><span class="tick"><svg class="i" style="width:12px;height:12px"><use href="#i-check"/></svg></span><svg class="dicon"><use href="#d-folder"/></svg><div><b>Takeout / Folder</b></div></button>
+            </div>
+            <!-- immich -->
+            <div id="srcImmich">
+              <label class="f">Server URL</label><input type="text" id="immichUrl" placeholder="https://immich.example.com">
+              <label class="f">API key <span id="keyHint" style="color:var(--text3); font-weight:400"></span></label>
+              <input type="password" id="immichKey" placeholder="Paste to set or replace" autocomplete="off">
+              <div class="hint">One API key per Immich user: Immich → Account Settings → API Keys.</div>
+              <div class="row" style="margin-top:14px">
+                <label class="check"><input type="checkbox" id="verifyTls" checked> Verify TLS</label><span class="spacer"></span>
+                <button class="primary" onclick="saveImmich()">Save &amp; test</button>
+              </div>
+            </div>
+            <!-- nextcloud source -->
+            <div id="srcNc" class="hidden">
+              <label class="f">Nextcloud URL</label><input type="text" id="srcNcUrl" placeholder="https://cloud.example.com">
+              <div class="grid2" style="gap:12px">
+                <div><label class="f">Username</label><input type="text" id="srcNcUser" autocomplete="off"></div>
+                <div><label class="f">App password <span id="srcNcPassHint" style="color:var(--text3); font-weight:400"></span></label><input type="password" id="srcNcPass" autocomplete="new-password" placeholder="Paste to set or replace"></div>
+              </div>
+              <label class="f">Folder to read</label><input type="text" id="srcNcFolder" placeholder="Photos">
+              <div class="hint">Reads every photo and video under this folder (all subfolders), plus your Nextcloud Photos albums and Live Photo links.</div>
+              <div class="row" style="margin-top:14px"><label class="check"><input type="checkbox" id="srcNcTls" checked> Verify TLS</label><span class="spacer"></span>
+                <button class="primary" onclick="saveSource()">Save &amp; test</button></div>
+            </div>
+            <!-- synology source -->
+            <div id="srcSyn" class="hidden">
+              <label class="f">DSM address</label><input type="text" id="srcSynUrl" placeholder="https://nas.example.com:5001">
+              <div class="grid2" style="gap:12px">
+                <div><label class="f">Username</label><input type="text" id="srcSynUser" autocomplete="off"></div>
+                <div><label class="f">Password <span id="srcSynPassHint" style="color:var(--text3); font-weight:400"></span></label><input type="password" id="srcSynPass" autocomplete="new-password" placeholder="Paste to set or replace"></div>
+              </div>
+              <div class="grid2" style="gap:12px">
+                <div><label class="f">2-step code <span style="color:var(--text3); font-weight:400">(only if asked)</span></label><input type="text" id="srcSynOtp" inputmode="numeric" placeholder="123456"></div>
+                <div><label class="f">Folder to read</label><input type="text" id="srcSynFolder" placeholder="/home/Photos"></div>
+              </div>
+              <div class="hint">Reads your Synology Photos personal space (<b>/home/Photos</b>) with its albums and capture dates.</div>
+              <div class="row" style="margin-top:14px"><label class="check"><input type="checkbox" id="srcSynTls" checked> Verify TLS</label><span class="spacer"></span>
+                <button class="primary" onclick="saveSource()">Save &amp; test</button></div>
+            </div>
+            <!-- folder / takeout source -->
+            <div id="srcFolder" class="hidden">
+              <label class="f">Folder inside the container</label><input type="text" id="srcPath" placeholder="/import">
+              <label class="check" style="margin-top:12px"><input type="checkbox" id="srcFolderAlbums"> Treat subfolders as albums (non-Takeout folders)</label>
+              <div class="hint">Mount the folder in the stack, e.g. <code>/mnt/user/takeout:/import:ro</code>. <b>Google Takeout</b> is detected automatically: dates and descriptions come from the .json files, album folders become albums, and photos that appear in both a year folder and an album are only copied once. Also works for iCloud exports, old drives or any SMB/NFS mount.</div>
+              <div class="row" style="margin-top:14px"><span class="spacer"></span><button class="primary" onclick="saveSource()">Save &amp; scan</button></div>
             </div>
           </div>
           <div class="card">
@@ -518,7 +571,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
         <div class="card">
           <h3>What to upload <span class="spacer"></span><span class="hint" id="countStatus" style="margin:0; font-weight:400"></span>
             <button class="sm ghost" id="btnRecount" onclick="recount()"><svg class="i"><use href="#i-refresh"/></svg>Count</button></h3>
-          <p class="sub">Counts come straight from your Immich library.</p>
+          <p class="sub" id="countSub">Counts come straight from your Immich library.</p>
           <div class="summary" id="countSummary"></div>
           <div class="scopes">
             <label class="scope"><input type="radio" name="scope" value="all" onchange="scopeChanged()"><div><b>All my photos</b><span>Entire library (albums optional)</span></div><em id="cAll">–</em></label>
@@ -610,7 +663,13 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
     <div class="mh"><div style="flex:1"><h2 id="wzTitle">Where should your photos go?</h2><p id="wzSub">Pick a destination. You can run as many migrations as you like.</p></div>
       <button class="ghost" onclick="closeOverlay('wizard')"><svg class="i"><use href="#i-x"/></svg></button></div>
     <div class="mb">
-      <div id="wz1" class="dests">
+      <div id="wz0" class="dests">
+        <button class="dest big" data-wzs="immich" onclick="wzPickSrc('immich')"><span class="tick"><svg class="i" style="width:12px;height:12px"><use href="#i-check"/></svg></span><svg class="dicon"><use href="#d-immich"/></svg><div><b>Immich</b><span>Your Immich server</span></div></button>
+        <button class="dest big" data-wzs="nextcloud" onclick="wzPickSrc('nextcloud')"><span class="tick"><svg class="i" style="width:12px;height:12px"><use href="#i-check"/></svg></span><svg class="dicon"><use href="#d-nextcloud"/></svg><div><b>Nextcloud</b><span>Files &amp; Photos albums</span></div></button>
+        <button class="dest big" data-wzs="synology" onclick="wzPickSrc('synology')"><span class="tick"><svg class="i" style="width:12px;height:12px"><use href="#i-check"/></svg></span><svg class="dicon"><use href="#d-synology"/></svg><div><b>Synology Photos</b><span>Your NAS photos</span></div></button>
+        <button class="dest big" data-wzs="folder" onclick="wzPickSrc('folder')"><span class="tick"><svg class="i" style="width:12px;height:12px"><use href="#i-check"/></svg></span><svg class="dicon"><use href="#d-folder"/></svg><div><b>Takeout / Folder</b><span>Google Takeout, iCloud or any folder</span></div></button>
+      </div>
+      <div id="wz1" class="dests hidden">
         <button class="dest big" data-wz="google" onclick="wzPick('google')"><span class="tick"><svg class="i" style="width:12px;height:12px"><use href="#i-check"/></svg></span>
           <svg class="dicon"><use href="#d-google"/></svg><div><b>Google Photos</b><span>Upload to a Google account.<br>Albums recreated.</span></div></button>
         <button class="dest big" data-wz="nextcloud" onclick="wzPick('nextcloud')"><span class="tick"><svg class="i" style="width:12px;height:12px"><use href="#i-check"/></svg></span>
@@ -620,12 +679,12 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
       </div>
       <div id="wz2" class="hidden">
         <label class="f">Name</label><input type="text" id="wzName" placeholder="e.g. Andy → Nextcloud">
-        <label class="f">Immich source</label><select id="wzCopy"></select>
-        <div class="hint">Reusing copies the Immich URL and API key from another migration.</div>
+        <div id="wzCopyWrap"><label class="f">Source connection</label><select id="wzCopy"></select>
+        <div class="hint">Reusing copies the source connection from another migration with the same source.</div></div>
       </div>
     </div>
-    <div class="mf"><div class="dotsnav"><i id="wzD1" class="on"></i><i id="wzD2"></i></div>
-      <button id="wzBack" class="hidden" onclick="wzStep(1)">Back</button>
+    <div class="mf"><div class="dotsnav"><i id="wzD0" class="on"></i><i id="wzD1"></i><i id="wzD2"></i></div>
+      <button id="wzBack" class="hidden">Back</button>
       <button class="primary" id="wzNext" onclick="wzNext()" disabled>Continue</button></div>
   </div>
 </div>
@@ -708,30 +767,42 @@ function renderSidebar() {
 }
 
 /* ================= wizard ================= */
-let wz = { dest: null, step: 1 };
+const SRC = { immich: { name: 'Immich', icon: 'd-immich' }, nextcloud: { name: 'Nextcloud', icon: 'd-nextcloud' },
+  synology: { name: 'Synology Photos', icon: 'd-synology' }, folder: { name: 'Takeout / Folder', icon: 'd-folder' } };
+let wz = { src: null, dest: null, step: 0 };
 function openWizard(dest) {
-  wz = { dest: dest || null, step: 1 };
+  wz = { src: null, dest: dest || null, step: 0 };
   document.querySelectorAll('[data-wz]').forEach(b => b.classList.toggle('sel', b.dataset.wz === wz.dest));
-  $('wzCopy').innerHTML = '<option value="">Enter new Immich details</option>' + (G?.jobs || []).filter(j => j.immich_url)
-    .map(j => `<option value="${j.id}">Reuse from “${esc(j.name)}”</option>`).join('');
-  if ((G?.jobs || []).some(j => j.immich_url)) $('wzCopy').selectedIndex = 1;
-  wzStep(dest ? 2 : 1); $('wizard').classList.add('open');
+  document.querySelectorAll('[data-wzs]').forEach(b => b.classList.remove('sel'));
+  wzStep(0); $('wizard').classList.add('open');
 }
+function wzPickSrc(t) { wz.src = t; document.querySelectorAll('[data-wzs]').forEach(b => b.classList.toggle('sel', b.dataset.wzs === t)); $('wzNext').disabled = false; }
 function wzPick(d) { wz.dest = d; document.querySelectorAll('[data-wz]').forEach(b => b.classList.toggle('sel', b.dataset.wz === d)); $('wzNext').disabled = false; }
 function wzStep(s) {
   wz.step = s;
-  $('wz1').classList.toggle('hidden', s !== 1); $('wz2').classList.toggle('hidden', s !== 2);
-  $('wzBack').classList.toggle('hidden', s !== 2); $('wzD2').classList.toggle('on', s === 2);
-  $('wzTitle').textContent = s === 1 ? 'Where should your photos go?' : `New ${DEST[wz.dest].name} migration`;
-  $('wzSub').textContent = s === 1 ? 'Pick a destination. You can run as many migrations as you like.' : 'Name it and choose the Immich account to copy from.';
-  $('wzNext').textContent = s === 1 ? 'Continue' : 'Create migration'; $('wzNext').disabled = !wz.dest;
-  if (s === 2) { $('wzName').placeholder = `e.g. My library → ${DEST[wz.dest].name}`; setTimeout(() => $('wzName').focus(), 50); }
+  ['wz0', 'wz1', 'wz2'].forEach((id, i) => $(id).classList.toggle('hidden', i !== s));
+  ['wzD0', 'wzD1', 'wzD2'].forEach((id, i) => $(id).classList.toggle('on', i <= s));
+  $('wzBack').classList.toggle('hidden', s === 0);
+  $('wzTitle').textContent = ['Where are your photos now?', 'Where should they go?', `${SRC[wz.src]?.name} → ${DEST[wz.dest]?.name}`][s];
+  $('wzSub').textContent = ['Pick the source. You can run as many migrations as you like.', `From ${SRC[wz.src]?.name}. Pick a destination.`,
+    'Name it – you\'ll connect both ends on the Setup tab.'][s];
+  $('wzNext').textContent = s < 2 ? 'Continue' : 'Create migration';
+  $('wzNext').disabled = (s === 0 && !wz.src) || (s === 1 && !wz.dest);
+  if (s === 2) {
+    const same = (G?.jobs || []).filter(j => j.source === wz.src && j.source_label && !/not set up/.test(j.source_label));
+    $('wzCopy').innerHTML = '<option value="">Enter new connection details</option>' + same.map(j => `<option value="${j.id}">Reuse ${esc(SRC[wz.src].name)} from “${esc(j.name)}”</option>`).join('');
+    if (same.length) $('wzCopy').selectedIndex = 1;
+    $('wzCopyWrap').classList.toggle('hidden', !same.length);
+    $('wzName').placeholder = `e.g. ${SRC[wz.src].name} → ${DEST[wz.dest].name}`; setTimeout(() => $('wzName').focus(), 50);
+  }
 }
+$('wzBack').onclick = () => wzStep(Math.max(0, wz.step - 1));
 async function wzNext() {
-  if (wz.step === 1) return wzStep(2);
+  if (wz.step < 2) return wzStep(wz.step + 1);
   try {
-    const r = await api('/api/jobs', { method: 'POST', body: JSON.stringify({ name: $('wzName').value || `${DEST[wz.dest].name} migration`, dest: wz.dest, copy_from: $('wzCopy').value || null }) });
-    closeOverlay('wizard'); $('wzName').value = ''; await refreshGlobal(); selectJob(r.id, 'setup'); toast('Migration created – finish the setup', 'ok');
+    const r = await api('/api/jobs', { method: 'POST', body: JSON.stringify({ name: $('wzName').value || `${SRC[wz.src].name} → ${DEST[wz.dest].name}`,
+      source: wz.src, dest: wz.dest, copy_from: $('wzCopy').value || null }) });
+    closeOverlay('wizard'); $('wzName').value = ''; await refreshGlobal(); selectJob(r.id, 'setup'); toast('Migration created – connect both ends on Setup', 'ok');
   } catch (e) { toast(e.message, 'err'); }
 }
 $('wzName').addEventListener('keydown', e => { if (e.key === 'Enter') wzNext(); });
@@ -837,6 +908,28 @@ async function saveImmich() {
   } catch (e) { setPill('immichPill', 'err', 'Failed'); toast(e.message, 'err'); }
 }
 
+/* ================= setup: source ================= */
+async function setSource(t) {
+  if (t === J.source) return;
+  try { await api(JP('/source'), { method: 'POST', body: JSON.stringify({ source: t }) }); setPill('immichPill', '', 'Not tested'); refreshGlobal(); refreshJob(); }
+  catch (e) { toast(e.message, 'err'); }
+}
+async function saveSource() {
+  const t = J.source, body = t === 'nextcloud'
+    ? { url: $('srcNcUrl').value, user: $('srcNcUser').value, password: $('srcNcPass').value, folder: $('srcNcFolder').value, verify_tls: $('srcNcTls').checked }
+    : t === 'synology'
+    ? { url: $('srcSynUrl').value, user: $('srcSynUser').value, password: $('srcSynPass').value, otp: $('srcSynOtp').value, folder: $('srcSynFolder').value, verify_tls: $('srcSynTls').checked }
+    : { path: $('srcPath').value, folders_as_albums: $('srcFolderAlbums').checked };
+  try {
+    setPill('immichPill', 'run', t === 'folder' ? 'Scanning…' : 'Testing…');
+    const r = await api(JP('/source/config'), { method: 'POST', body: JSON.stringify(body) });
+    ['srcNcPass', 'srcSynPass', 'srcSynOtp'].forEach(id => $(id).value = '');
+    setPill('immichPill', 'ok', t === 'folder' ? `${n(r.files)} files${r.takeout ? ' · Takeout' : ''}` : 'Connected · ' + r.user);
+    toast(t === 'folder' ? `Found ${n(r.files)} photos/videos and ${n(r.albums)} albums${r.takeout ? ' (Google Takeout)' : ''}` : `Connected to ${SRC[t].name} as ${r.user}`, 'ok');
+    delete jobAlbums[current]; recount(); refreshGlobal(); refreshJob();
+  } catch (e) { setPill('immichPill', 'err', 'Failed'); toast(e.message, 'err'); if (/two-factor|2-step|code/i.test(e.message)) $('srcSynOtp').focus(); }
+}
+
 /* ================= setup: destination ================= */
 async function setDest(d) {
   if (d === J.dest) return;
@@ -926,7 +1019,7 @@ function renderCounts() {
   let sv = '';
   if (c.status === 'done' && c.server_total != null) {
     const ours = c.library + c.archived, ok = Math.abs(c.server_total - ours) <= Math.max(5, c.server_total * .01);
-    sv = `<span style="color:var(--${ok ? 'good' : 'warn'})">${ok ? '✓' : '⚠'} Immich reports <b style="color:inherit">${n(c.server_images)}</b> photos · <b style="color:inherit">${n(c.server_videos)}</b> videos${ok ? '' : ` – app read ${n(ours)}`}</span>`;
+    sv = `<span style="color:var(--${ok ? 'good' : 'warn'})">${ok ? '✓' : '⚠'} ${esc(SRC[J?.source || 'immich'].name)} reports <b style="color:inherit">${n(c.server_images)}</b> photos · <b style="color:inherit">${n(c.server_videos)}</b> videos${ok ? '' : ` – app read ${n(ours)}`}</span>`;
   }
   $('countSummary').innerHTML = c.status === 'done' ? `<span><b>${n(c.library)}</b> items</span><span><b>${n(c.photos)}</b> photos · <b>${n(c.videos)}</b> videos</span>
     <span><b>${n(c.in_albums)}</b> in ${n(c.albums.length)} albums</span><span><b>${n(c.archived)}</b> archived</span>${c.live ? `<span><b>${n(c.live)}</b> Live Photos</span>` : ''}${sv}` : '';
@@ -941,7 +1034,18 @@ function renderJob(j) {
   const m = j.migration, g = G.google, d = DEST[j.dest];
   // header
   if (document.activeElement !== $('jobName')) $('jobName').value = j.name;
-  $('srcLabel').textContent = j.immich_url ? new URL(j.immich_url).host : 'Immich – not set up';
+  $('srcLabel').textContent = j.source_label; $('srcIconUse').setAttribute('href', '#' + SRC[j.source].icon);
+  document.querySelectorAll('#srcPick .dest').forEach(b => { b.classList.toggle('sel', b.dataset.src === j.source); b.disabled = j.has_progress && b.dataset.src !== j.source; });
+  $('srcLock').textContent = j.has_progress ? 'Source is locked because this migration already copied files.' : 'Where your photos are now.';
+  $('srcImmich').classList.toggle('hidden', j.source !== 'immich'); $('srcNc').classList.toggle('hidden', j.source !== 'nextcloud');
+  $('srcSyn').classList.toggle('hidden', j.source !== 'synology'); $('srcFolder').classList.toggle('hidden', j.source !== 'folder');
+  $('srcNcPassHint').textContent = j.src.nc_pass_set ? '(saved)' : '';
+  $('srcSynPassHint').textContent = j.src.syn_pass_set ? (j.src.syn_device_saved ? '(saved · device remembered)' : '(saved)') : '';
+  if (j.source !== 'immich' && !/Testing|Scanning|Failed/.test($('immichPill').textContent)) {
+    const inf = j.src.info || {};
+    setPill('immichPill', j.source_ok ? 'ok' : '', j.source_ok ? (j.source === 'folder' ? `${n(inf.files)} files${inf.takeout ? ' · Takeout' : ''}` : 'Connected · ' + (inf.user || '')) : 'Not tested');
+  }
+  $('countSub').textContent = `Counts come straight from ${SRC[j.source].name === 'Takeout / Folder' ? 'the folder' : 'your ' + SRC[j.source].name + ' library'}.`;
   $('destIconUse').setAttribute('href', '#' + d.icon); $('destLabel').textContent = j.dest_label;
   const ph = PHASE[m.phase] || [m.phase, '']; setPill('phasePill', ph[1], m.dry_run && m.running ? 'Dry run' : ph[0]);
   $('btnStart').classList.toggle('hidden', m.running); $('btnDry').classList.toggle('hidden', m.running); $('btnStop').classList.toggle('hidden', !m.running);
@@ -952,6 +1056,10 @@ function renderJob(j) {
   // form values (once per job)
   if (formJob !== j.id) {
     $('immichUrl').value = j.immich_url; $('verifyTls').checked = j.verify_tls; $('immichKey').value = '';
+    const sr = j.src;
+    $('srcNcUrl').value = sr.nc_url; $('srcNcUser').value = sr.nc_user; $('srcNcFolder').value = sr.nc_folder; $('srcNcTls').checked = sr.nc_verify_tls;
+    $('srcSynUrl').value = sr.syn_url; $('srcSynUser').value = sr.syn_user; $('srcSynFolder').value = sr.syn_folder; $('srcSynTls').checked = sr.syn_verify_tls;
+    $('srcPath').value = sr.folder_path; $('srcFolderAlbums').checked = sr.folder_albums;
     const nc = j.nextcloud;
     $('ncUrl').value = nc.url; $('ncUser').value = nc.user; $('ncFolder').value = nc.folder; $('ncTls').checked = nc.verify_tls; $('ncPass').value = '';
     $('ncLayout').innerHTML = Object.entries(nc.layouts).map(([k, v]) => `<option value="${k}" ${k === nc.layout ? 'selected' : ''}>${v}</option>`).join('');
@@ -970,11 +1078,12 @@ function renderJob(j) {
     formJob = j.id; curCounts = j.counts; scopeChanged();
   }
   if (JSON.stringify(curCounts) !== JSON.stringify(j.counts)) { curCounts = j.counts; renderCounts(); }
-  if (j.counts.status === 'none' && j.immich_url && j.immich_key_set && !autoCounted[j.id] && !m.running) { autoCounted[j.id] = true; recount(); }
+  const srcReady = j.source === 'immich' ? (j.immich_url && j.immich_key_set) : j.source_ok;
+  if (j.counts.status === 'none' && srcReady && !autoCounted[j.id] && !m.running) { autoCounted[j.id] = true; recount(); }
 
   // setup: source/destination
   $('keyHint').textContent = j.immich_key_hint ? `(saved ${j.immich_key_hint})` : '';
-  if ($('immichPill').textContent === 'Not tested' && j.immich_url && j.immich_key_set) setPill('immichPill', 'ok', 'Configured');
+  if (j.source === 'immich' && $('immichPill').textContent === 'Not tested' && j.immich_url && j.immich_key_set) setPill('immichPill', 'ok', 'Configured');
   document.querySelectorAll('#destPick .dest').forEach(b => { b.classList.toggle('sel', b.dataset.dest === j.dest); b.disabled = j.has_progress && b.dataset.dest !== j.dest; });
   $('destLock').textContent = j.has_progress ? 'Destination is locked because this migration already uploaded files. Create a new migration for another destination.' : 'Pick where your photos go.';
   $('gBox').classList.toggle('hidden', j.dest !== 'google'); $('ncBox').classList.toggle('hidden', j.dest !== 'nextcloud');
@@ -1020,7 +1129,7 @@ function renderOverview(j) {
   const m = j.migration, st = m.stats;
   // readiness
   const needs = [];
-  if (!(j.immich_url && j.immich_key_set)) needs.push('connect your Immich server');
+  if (!j.source_ok && !(j.source === 'immich' && j.immich_url && j.immich_key_set)) needs.push(`connect the source (${SRC[j.source].name})`);
   if (!j.dest_connected) needs.push(`connect ${DEST[j.dest].name}`);
   $('readiness').innerHTML = needs.length && !m.running ? `<div class="callout info">${icon('i-alert')}<div><b>Almost ready</b>To start, ${needs.join(' and ')}.
     <div style="margin-top:8px"><button class="sm primary" onclick="showTab('setup')">Open setup</button></div></div></div>` : '';
