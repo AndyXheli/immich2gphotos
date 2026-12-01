@@ -54,6 +54,8 @@ class Nextcloud:
         self.files_root = f"{self.base}/remote.php/dav/files/{quote(user, safe='')}"
         self.photos_root = f"{self.base}/remote.php/dav/photos/{quote(user, safe='')}/albums"
         self._listings = {}                       # dir -> {name: size}
+        self._fileids = {}                        # rel path -> numeric file id
+        self.live_supported = True
         self._known_dirs = set()
         self._lock = threading.Lock()
         self._dir_locks = collections.defaultdict(threading.RLock)
@@ -204,6 +206,7 @@ class Nextcloud:
                 r = self._req("PUT", self._url(rel), data=f, headers=headers)
             if r.status_code not in (200, 201, 204):
                 raise RuntimeError(f"Upload failed ({r.status_code}): {r.text[:200]}")
+            self._remember_id(rel, r)
 
     def _chunked(self, path, size, rel, headers):
         dest = self._url(rel)
@@ -230,12 +233,60 @@ class Nextcloud:
             r = self._req("MOVE", f"{up}/.file", ok=(201, 204), headers=mh, timeout=1800)
             if r.status_code not in (201, 204):
                 raise RuntimeError(f"Assembling upload failed ({r.status_code})")
+            self._remember_id(rel, r)
         except Exception:
             try:
                 self.s.request("DELETE", up, timeout=60)
             except Exception:
                 pass
             raise
+
+    # ----------------------------------------------------------------- live photos (Nextcloud 28+)
+    @staticmethod
+    def _numeric_id(v):
+        m = re.match(r"0*(\d+)", str(v or ""))
+        return int(m.group(1)) if m else None
+
+    def _remember_id(self, rel, r):
+        fid = self._numeric_id(r.headers.get("OC-FileId"))
+        if fid:
+            self._fileids[rel] = fid
+
+    def fileid(self, rel):
+        if rel in self._fileids:
+            return self._fileids[rel]
+        body = ('<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">'
+                '<d:prop><oc:fileid/></d:prop></d:propfind>')
+        r = self._req("PROPFIND", self._url(rel), ok=(207, 404), data=body,
+                      headers={"Depth": "0", "Content-Type": "application/xml"}, timeout=60)
+        if r.status_code != 207:
+            return None
+        fid = self._numeric_id(ET.fromstring(r.content).findtext(".//{http://owncloud.org/ns}fileid"))
+        if fid:
+            self._fileids[rel] = fid
+        return fid
+
+    def _set_live(self, rel, other_id):
+        body = ('<?xml version="1.0"?><d:propertyupdate xmlns:d="DAV:" xmlns:nc="http://nextcloud.org/ns">'
+                f'<d:set><d:prop><nc:metadata-files-live-photo>{other_id}</nc:metadata-files-live-photo>'
+                '</d:prop></d:set></d:propertyupdate>')
+        r = self._req("PROPPATCH", self._url(rel), ok=(207,), data=body,
+                      headers={"Content-Type": "application/xml"}, timeout=60)
+        if r.status_code != 207:
+            return False
+        status = " ".join(x.text or "" for x in ET.fromstring(r.content).iter(f"{DAV}status"))
+        return " 200" in status
+
+    def link_live(self, still_rel, motion_rel):
+        """Link a Live Photo's still and video so Nextcloud Files/Photos treat them as one Live Photo
+        (the same metadata-files-live-photo link the Nextcloud mobile apps set)."""
+        a, b = self.fileid(still_rel), self.fileid(motion_rel)
+        if not a or not b:
+            raise RuntimeError("couldn't look up file ids")
+        if not (self._set_live(still_rel, b) and self._set_live(motion_rel, a)):
+            self.live_supported = False
+            raise RuntimeError("Nextcloud didn't accept the Live Photo link (needs Nextcloud 28 or newer)")
+        return True
 
     def batch_create(self, items):
         # uploads are final already; the "token" is the remote path

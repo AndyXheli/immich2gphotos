@@ -80,6 +80,8 @@ class State:
                 id INTEGER PRIMARY KEY AUTOINCREMENT, t REAL, run_id INTEGER, level TEXT, cat TEXT,
                 msg TEXT, file TEXT);
             CREATE INDEX IF NOT EXISTS ix_events_run ON events(run_id);
+            CREATE TABLE IF NOT EXISTS live_links(
+                motion_id TEXT PRIMARY KEY, still_id TEXT, linked INTEGER DEFAULT 0, error TEXT);
         """)
         for col, typ in (("type", "TEXT"), ("size", "INTEGER"), ("taken", "TEXT"), ("run_id", "INTEGER")):
             try:
@@ -206,7 +208,7 @@ class State:
             return cur.fetchall()
 
     def reset(self):
-        for t in ("assets", "albums", "album_items", "events", "runs"):
+        for t in ("assets", "albums", "album_items", "events", "runs", "live_links"):
             self.q(f"DELETE FROM {t}")
 
 
@@ -625,8 +627,10 @@ class Migrator:
             motion = [m for m in live_motion_parts(assets) if m["id"] not in have]
             if motion:
                 self.log(f"Including the video part of {len(motion)} Live Photos (saved next to each photo "
-                         f"so Memories plays them)", cat="scan")
+                         f"and linked so Nextcloud shows them as Live Photos)", cat="scan")
                 assets += motion
+            for m in live_motion_parts(assets):
+                self.state.q("INSERT OR IGNORE INTO live_links(motion_id, still_id) VALUES(?,?)", m["id"], m["_live_of"])
         elif opts.get("live_photos"):
             self.log("Live Photo videos are only uploaded to Nextcloud - Google Photos can't pair them", cat="scan")
         photos = sum(1 for a in assets if a.get("type") != "VIDEO")
@@ -640,6 +644,8 @@ class Migrator:
             self._migrate_assets(immich, gp, assets, dry)
         except (Stopped, QuotaExhausted) as e:
             interrupted = e
+        if not dry and gp is not None and hasattr(gp, "link_live") and opts.get("live_photos"):
+            self._link_live_photos(gp)
         if recreate_albums and not (dry and interrupted):
             if interrupted:
                 self.log("Adding photos uploaded so far to their albums", cat="album")
@@ -881,6 +887,35 @@ class Migrator:
             ok1, bad1 = self._add_safely(gp, album_id, chunk[:mid])
             ok2, bad2 = self._add_safely(gp, album_id, chunk[mid:])
             return ok1 + ok2, bad1 + bad2
+
+    def _link_live_photos(self, gp):
+        rows = self.state.q("""SELECT l.motion_id, s.gp_id, m.gp_id FROM live_links l
+                               JOIN assets s ON s.immich_id = l.still_id AND s.status IN ('done','existing')
+                               JOIN assets m ON m.immich_id = l.motion_id AND m.status IN ('done','existing')
+                               WHERE l.linked = 0""")
+        if not rows:
+            return
+        ok = failed = 0
+        for n, (mid, still, motion) in enumerate(rows, 1):
+            if n == 1 or n % 50 == 0:
+                self.stage(f"Linking Live Photos ({n:,}/{len(rows):,})")
+            try:
+                gp.link_live(still, motion)
+                self.state.q("UPDATE live_links SET linked=1, error=NULL WHERE motion_id=?", mid)
+                ok += 1
+                self.log(f"Linked Live Photo {still.rsplit('/', 1)[-1]} + {motion.rsplit('/', 1)[-1]}", "debug", "live")
+            except DestinationFatal:
+                raise
+            except Exception as e:  # noqa
+                failed += 1
+                self.state.q("UPDATE live_links SET error=? WHERE motion_id=?", str(e)[:200], mid)
+                if not getattr(gp, "live_supported", True):
+                    self.log(f"Live Photo linking stopped: {e}. The photo and video are still saved side by side.",
+                             "warn", "live")
+                    break
+        self.log(f"Linked {ok:,} Live Photos in Nextcloud" + (f" ({failed:,} failed - retried next run)" if failed else ""),
+                 "warn" if failed else "info", "live")
+        self.stage("")
 
     def _migrate_albums(self, gp, albums, dry, honor_stop=True):
         self.set(phase="albums", albums_total=len(albums), albums_done=0)
