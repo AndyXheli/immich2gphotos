@@ -548,7 +548,7 @@ class Migrator:
         s["eta"] = remaining / (s["rate_ipm"] / 60) if s["rate_ipm"] and s["phase"] == "uploading" else None
         s["running"] = self.running
         s["stats"] = self.state.stats()
-        s["logs"] = list(self.logs)[-60:]
+        s["logs"] = [e for e in list(self.logs) if e["level"] != "debug"][-40:]   # per-file lines live in the Activity log
         s["run_id"] = self.run_id
         s["phases"] = PHASES
         return s
