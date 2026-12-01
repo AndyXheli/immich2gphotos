@@ -1,0 +1,262 @@
+"""Nextcloud destination: WebDAV uploads into dated folders + optional Nextcloud Photos albums."""
+
+import collections
+import os
+import re
+import threading
+import time
+import uuid
+import xml.etree.ElementTree as ET
+from datetime import datetime
+from urllib.parse import quote, unquote, urlparse
+
+import requests
+
+from migrator import DestinationFatal, ExistingToken
+
+DAV = "{DAV:}"
+CHUNK = 50 * 1024**2          # chunk size for large uploads (Nextcloud chunking v2: 5 MB - 5 GB)
+CHUNK_THRESHOLD = 100 * 1024**2
+LAYOUTS = {"year/month": "Year / Month", "year": "Year", "flat": "Single folder"}
+
+
+def _clean(name):
+    """Make a safe single path segment."""
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", (name or "").strip()).strip(". ")
+    return name or "untitled"
+
+
+def _when(a):
+    """Best capture date for an Immich asset."""
+    for v in ((a.get("exifInfo") or {}).get("dateTimeOriginal"), a.get("localDateTime"),
+              a.get("fileCreatedAt"), a.get("createdAt")):
+        if v:
+            try:
+                return datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+            except ValueError:
+                continue
+    return None
+
+
+class Nextcloud:
+    kind = "nextcloud"
+    max_sizes = None
+
+    def __init__(self, url, user, password, folder="Photos", layout="year/month", verify=True):
+        self.base = url.rstrip("/")
+        self.user = user
+        self.folder = "/".join(_clean(p) for p in (folder or "").split("/") if p.strip())
+        self.layout = layout if layout in LAYOUTS else "year/month"
+        self.s = requests.Session()
+        self.s.auth = (user, password)
+        self.s.verify = verify
+        self.s.headers["User-Agent"] = "immich-migrator"
+        self.files_root = f"{self.base}/remote.php/dav/files/{quote(user, safe='')}"
+        self.photos_root = f"{self.base}/remote.php/dav/photos/{quote(user, safe='')}/albums"
+        self._listings = {}                       # dir -> {name: size}
+        self._known_dirs = set()
+        self._lock = threading.Lock()
+        self._dir_locks = collections.defaultdict(threading.RLock)
+
+    # ----------------------------------------------------------------- http
+    def _req(self, method, url, ok=(200, 201, 204, 207), timeout=600, **kw):
+        delay = 3
+        for attempt in range(6):
+            data = kw.get("data")
+            if hasattr(data, "seek"):
+                data.seek(0)
+            try:
+                r = self.s.request(method, url, timeout=timeout, **kw)
+            except requests.ConnectionError as e:
+                if attempt == 5:
+                    raise RuntimeError(f"Nextcloud unreachable: {e}")
+                time.sleep(delay)
+                delay = min(delay * 2, 60)
+                continue
+            if r.status_code in ok:
+                return r
+            if r.status_code == 401:
+                raise DestinationFatal("Nextcloud rejected the login. Check the username and app password.")
+            if r.status_code == 507:
+                raise DestinationFatal("Nextcloud storage is full (507 Insufficient Storage).")
+            if r.status_code in (423, 429) or r.status_code >= 500:
+                time.sleep(delay)
+                delay = min(delay * 2, 60)
+                continue
+            return r
+        return r
+
+    def _url(self, rel):
+        return self.files_root + "/" + "/".join(quote(p, safe="") for p in rel.split("/") if p)
+
+    # ----------------------------------------------------------------- info
+    def test(self):
+        r = self.s.get(f"{self.base}/ocs/v2.php/cloud/user", params={"format": "json"},
+                       headers={"OCS-APIRequest": "true"}, timeout=30)
+        if r.status_code == 401:
+            raise DestinationFatal("Login failed - check the username and app password")
+        r.raise_for_status()
+        d = r.json()["ocs"]["data"]
+        q = d.get("quota") or {}
+        return {"user": d.get("displayname") or d.get("id"), "id": d.get("id"),
+                "free": q.get("free") if isinstance(q.get("free"), (int, float)) and q.get("free") >= 0 else None,
+                "used": q.get("used")}
+
+    def label(self):
+        return f"{self.user} @ {urlparse(self.base).hostname}"
+
+    # ----------------------------------------------------------------- folders
+    def _listing(self, rel):
+        with self._dir_locks[rel]:
+            if rel in self._listings:
+                return self._listings[rel]
+            body = ('<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop>'
+                    '<d:getcontentlength/><d:resourcetype/></d:prop></d:propfind>')
+            r = self._req("PROPFIND", self._url(rel), ok=(207, 404), data=body,
+                          headers={"Depth": "1", "Content-Type": "application/xml"}, timeout=120)
+            names = {}
+            if r.status_code == 207:
+                me = urlparse(self._url(rel)).path.rstrip("/")
+                for resp in ET.fromstring(r.content).iter(f"{DAV}response"):
+                    href = unquote(urlparse(resp.findtext(f"{DAV}href") or "").path).rstrip("/")
+                    if href == unquote(me):
+                        continue
+                    is_dir = resp.find(f".//{DAV}resourcetype/{DAV}collection") is not None
+                    size = resp.findtext(f".//{DAV}getcontentlength")
+                    names[href.rsplit("/", 1)[-1]] = -1 if is_dir else int(size or 0)
+                self._known_dirs.add(rel)
+            self._listings[rel] = names
+            return names
+
+    def _ensure_dir(self, rel):
+        parts, cur = [p for p in rel.split("/") if p], ""
+        for p in parts:
+            cur = f"{cur}/{p}" if cur else p
+            if cur in self._known_dirs:
+                continue
+            with self._dir_locks["mkcol:" + cur]:
+                if cur in self._known_dirs:
+                    continue
+                r = self._req("MKCOL", self._url(cur), ok=(201, 405), timeout=60)
+                if r.status_code not in (201, 405):
+                    raise RuntimeError(f"Couldn't create folder {cur} ({r.status_code})")
+                self._known_dirs.add(cur)
+
+    def target_dir(self, a):
+        d = _when(a)
+        sub = ""
+        if self.layout != "flat":
+            sub = "Unknown date" if not d else (f"{d.year}" if self.layout == "year" else f"{d.year}/{d.month:02d}")
+        return "/".join(p for p in (self.folder, sub) if p)
+
+    # ----------------------------------------------------------------- upload
+    def _pick_name(self, a, size, listing):
+        """Return (name, already_there). Same name + same size counts as already uploaded."""
+        name = _clean(a.get("originalFileName") or a["id"])
+        stem, ext = os.path.splitext(name)
+        for cand in (name, f"{stem}_{a['id'][:8]}{ext}", f"{stem}_{a['id']}{ext}"):
+            if cand not in listing:
+                return cand, False
+            if size and listing[cand] == size:
+                return cand, True             # same name + same size: already uploaded
+        return f"{stem}_{uuid.uuid4().hex[:8]}{ext}", False
+
+    def existing(self, a):
+        """Called before downloading: skip files that are already in Nextcloud."""
+        size = (a.get("exifInfo") or {}).get("fileSizeInByte")
+        if not size:
+            return None
+        d = self.target_dir(a)
+        with self._dir_locks[d]:
+            name, there = self._pick_name(a, size, self._listing(d))
+        return f"{d}/{name}" if there else None
+
+    def upload(self, path, a):
+        size = os.path.getsize(path)
+        d = self.target_dir(a)
+        self._ensure_dir(d)
+        with self._dir_locks[d]:              # pick + reserve the name atomically so parallel uploads can't collide
+            listing = self._listing(d)
+            name, there = self._pick_name(a, size, listing)
+            rel = f"{d}/{name}"
+            if there:
+                return ExistingToken(rel)
+            listing[name] = -2                # reserved (in flight)
+        try:
+            self._put(path, size, rel, a)
+        except Exception:
+            with self._dir_locks[d]:
+                listing.pop(name, None)
+            raise
+        with self._dir_locks[d]:
+            listing[name] = size
+        return rel
+
+    def _put(self, path, size, rel, a):
+        when = _when(a)
+        headers = {"Content-Type": a.get("originalMimeType") or "application/octet-stream"}
+        if when:
+            headers["X-OC-Mtime"] = str(int(when.timestamp()))
+        if size > CHUNK_THRESHOLD:
+            self._chunked(path, size, rel, headers)
+        else:
+            with open(path, "rb") as f:
+                r = self._req("PUT", self._url(rel), data=f, headers=headers)
+            if r.status_code not in (200, 201, 204):
+                raise RuntimeError(f"Upload failed ({r.status_code}): {r.text[:200]}")
+
+    def _chunked(self, path, size, rel, headers):
+        dest = self._url(rel)
+        up = f"{self.base}/remote.php/dav/uploads/{quote(self.user, safe='')}/immich-{uuid.uuid4().hex}"
+        h = {"Destination": dest}
+        r = self._req("MKCOL", up, ok=(201,), headers=h, timeout=60)
+        if r.status_code != 201:
+            raise RuntimeError(f"Chunked upload not available ({r.status_code})")
+        try:
+            with open(path, "rb") as f:
+                i = 1
+                while True:
+                    chunk = f.read(CHUNK)
+                    if not chunk:
+                        break
+                    r = self._req("PUT", f"{up}/{i:05d}", ok=(201, 204), data=chunk,
+                                  headers={**h, "OC-Total-Length": str(size)})
+                    if r.status_code not in (201, 204):
+                        raise RuntimeError(f"Chunk {i} failed ({r.status_code})")
+                    i += 1
+            mh = {**h, "OC-Total-Length": str(size)}
+            if "X-OC-Mtime" in headers:
+                mh["X-OC-Mtime"] = headers["X-OC-Mtime"]
+            r = self._req("MOVE", f"{up}/.file", ok=(201, 204), headers=mh, timeout=1800)
+            if r.status_code not in (201, 204):
+                raise RuntimeError(f"Assembling upload failed ({r.status_code})")
+        except Exception:
+            try:
+                self.s.request("DELETE", up, timeout=60)
+            except Exception:
+                pass
+            raise
+
+    def batch_create(self, items):
+        # uploads are final already; the "token" is the remote path
+        return [{"uploadToken": t, "mediaItem": {"id": t}} for t, _, _ in items]
+
+    # ----------------------------------------------------------------- albums (Nextcloud Photos)
+    def create_album(self, title):
+        name = _clean(title)
+        r = self._req("MKCOL", f"{self.photos_root}/{quote(name, safe='')}", ok=(201, 405), timeout=60)
+        if r.status_code == 404:
+            raise RuntimeError("Nextcloud Photos app isn't available, so albums can't be created")
+        if r.status_code not in (201, 405):
+            raise RuntimeError(f"Couldn't create album ({r.status_code})")
+        return name
+
+    def add_to_album(self, album, paths):
+        failed = 0
+        for rel in paths:
+            dest = f"{self.photos_root}/{quote(album, safe='')}/{quote(rel.rsplit('/', 1)[-1], safe='')}"
+            r = self._req("COPY", self._url(rel), ok=(201, 204, 409, 412), headers={"Destination": dest}, timeout=120)
+            if r.status_code == 404:
+                failed += 1
+        if failed:
+            raise RuntimeError(f"{failed} file(s) couldn't be added to album '{album}'")

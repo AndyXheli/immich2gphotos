@@ -31,8 +31,12 @@ class InvalidMediaItem(Exception):
     """Google won't add this item to an album (usually: it already existed in the library, not app-created)."""
 
 
-class GoogleAuthError(Exception):
-    """Google rejected the request for every file (API disabled, revoked sign-in...). Stop the run."""
+class DestinationFatal(Exception):
+    """The destination rejects every file (bad login, API disabled, storage full...). Stop the run."""
+
+
+class GoogleAuthError(DestinationFatal):
+    """Google rejected the request for every file (API disabled, revoked sign-in...)."""
 
 
 def google_auth_message(status, text):
@@ -46,7 +50,14 @@ def google_auth_message(status, text):
 
 
 # ----------------------------------------------------------------------------- state DB
+def _taken(a):
+    v = (a.get("exifInfo") or {}).get("dateTimeOriginal") or a.get("localDateTime") or a.get("fileCreatedAt")
+    return str(v)[:19] if v else None
+
+
 class State:
+    EVENT_CAP = 200_000
+
     def __init__(self, path):
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.lock = threading.Lock()
@@ -60,8 +71,24 @@ class State:
             CREATE TABLE IF NOT EXISTS album_items(
                 album_immich_id TEXT, immich_asset_id TEXT, added INTEGER DEFAULT 0,
                 PRIMARY KEY(album_immich_id, immich_asset_id));
+            CREATE TABLE IF NOT EXISTS runs(
+                id INTEGER PRIMARY KEY AUTOINCREMENT, started REAL, finished REAL, scope TEXT, dest TEXT,
+                dry INTEGER, outcome TEXT, message TEXT, total INTEGER DEFAULT 0, queued INTEGER DEFAULT 0,
+                uploaded INTEGER DEFAULT 0, existing INTEGER DEFAULT 0, dups INTEGER DEFAULT 0,
+                skipped INTEGER DEFAULT 0, errors INTEGER DEFAULT 0, bytes INTEGER DEFAULT 0, albums INTEGER DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS events(
+                id INTEGER PRIMARY KEY AUTOINCREMENT, t REAL, run_id INTEGER, level TEXT, cat TEXT,
+                msg TEXT, file TEXT);
+            CREATE INDEX IF NOT EXISTS ix_events_run ON events(run_id);
         """)
+        for col, typ in (("type", "TEXT"), ("size", "INTEGER"), ("taken", "TEXT"), ("run_id", "INTEGER")):
+            try:
+                self.db.execute(f"ALTER TABLE assets ADD COLUMN {col} {typ}")
+            except sqlite3.OperationalError:
+                pass
+        self.db.execute("CREATE INDEX IF NOT EXISTS ix_status ON assets(status)")
         self.db.commit()
+        self._event_n = 0
 
     def q(self, sql, *args):
         with self.lock:
@@ -69,34 +96,118 @@ class State:
             self.db.commit()
             return cur.fetchall()
 
+    def qd(self, sql, *args):
+        with self.lock:
+            cur = self.db.execute(sql, args)
+            cols = [c[0] for c in cur.description]
+            return [dict(zip(cols, r)) for r in cur.fetchall()]
+
+    # --- assets
     def asset_status(self, iid):
         r = self.q("SELECT status FROM assets WHERE immich_id=?", iid)
         return r[0][0] if r else None
 
     def done_checksum(self, checksum):
-        r = self.q("SELECT gp_id FROM assets WHERE checksum=? AND status='done'", checksum)
+        r = self.q("SELECT gp_id FROM assets WHERE checksum=? AND status IN ('done','existing')", checksum)
         return r[0][0] if r else None
 
-    def mark(self, a, status, gp_id=None, error=None):
-        self.q("""INSERT INTO assets(immich_id, checksum, filename, gp_id, status, error, updated)
-                  VALUES(?,?,?,?,?,?,?)
+    def mark(self, a, status, gp_id=None, error=None, size=None, run_id=None):
+        size = size or (a.get("exifInfo") or {}).get("fileSizeInByte")
+        self.q("""INSERT INTO assets(immich_id, checksum, filename, gp_id, status, error, updated, type, size, taken, run_id)
+                  VALUES(?,?,?,?,?,?,?,?,?,?,?)
                   ON CONFLICT(immich_id) DO UPDATE SET
                     gp_id=COALESCE(excluded.gp_id, gp_id), status=excluded.status,
-                    error=excluded.error, updated=excluded.updated""",
-               a["id"], a.get("checksum"), a.get("originalFileName"), gp_id, status, error, time.time())
+                    error=excluded.error, updated=excluded.updated,
+                    type=COALESCE(excluded.type, type), size=COALESCE(excluded.size, size),
+                    taken=COALESCE(excluded.taken, taken), run_id=COALESCE(excluded.run_id, run_id)""",
+               a["id"], a.get("checksum"), a.get("originalFileName"), gp_id, status, error, time.time(),
+               a.get("type"), size, _taken(a), run_id)
 
     def stats(self):
         return dict(self.q("SELECT status, COUNT(*) FROM assets GROUP BY status"))
 
     def errors(self, limit=200):
-        return [{"id": i, "file": f, "error": e} for i, f, e in self.q(
-            "SELECT immich_id, filename, error FROM assets WHERE status IN ('error','skipped') "
+        return [{"id": i, "file": f, "error": e, "status": st} for i, f, e, st in self.q(
+            "SELECT immich_id, filename, error, status FROM assets WHERE status IN ('error','skipped') "
             "ORDER BY updated DESC LIMIT ?", limit)]
 
+    # --- events
+    def event(self, run_id, level, cat, msg, file=None):
+        self.q("INSERT INTO events(t, run_id, level, cat, msg, file) VALUES(?,?,?,?,?,?)",
+               time.time(), run_id, level, cat, msg, file)
+        self._event_n += 1
+        if self._event_n % 2000 == 0:
+            self.q("DELETE FROM events WHERE id < (SELECT MAX(id) FROM events) - ?", self.EVENT_CAP)
+
+    def events(self, after=0, before=None, levels=None, q=None, run_id=None, limit=300):
+        sql, args = "SELECT id, t, run_id, level, cat, msg, file FROM events WHERE id > ?", [after]
+        if before:
+            sql += " AND id < ?"
+            args.append(before)
+        if levels:
+            sql += " AND level IN (%s)" % ",".join("?" * len(levels))
+            args += levels
+        if run_id:
+            sql += " AND run_id = ?"
+            args.append(run_id)
+        if q:
+            sql += " AND (msg LIKE ? OR file LIKE ?)"
+            args += [f"%{q}%", f"%{q}%"]
+        sql += " ORDER BY id DESC LIMIT ?"
+        args.append(limit)
+        return list(reversed(self.qd(sql, *args)))
+
+    # --- runs
+    def run_start(self, scope, dest, dry):
+        with self.lock:
+            cur = self.db.execute("INSERT INTO runs(started, scope, dest, dry, outcome) VALUES(?,?,?,?,?)",
+                                  (time.time(), scope, dest, int(bool(dry)), "running"))
+            self.db.commit()
+            return cur.lastrowid
+
+    def run_update(self, run_id, **kw):
+        if not run_id or not kw:
+            return
+        cols = ", ".join(f"{k}=?" for k in kw)
+        self.q(f"UPDATE runs SET {cols} WHERE id=?", *kw.values(), run_id)
+
+    def runs(self, limit=50):
+        return self.qd("SELECT * FROM runs ORDER BY id DESC LIMIT ?", limit)
+
+    def close_stale_runs(self):
+        self.q("UPDATE runs SET outcome='interrupted', finished=COALESCE(finished, started) WHERE outcome='running'")
+
+    # --- report
+    def report(self):
+        by_status = self.qd("SELECT status, COUNT(*) n, COALESCE(SUM(size),0) bytes FROM assets GROUP BY status")
+        by_type = self.qd("""SELECT COALESCE(type,'UNKNOWN') type, status, COUNT(*) n, COALESCE(SUM(size),0) bytes
+                             FROM assets GROUP BY 1, 2""")
+        by_year = self.qd("""SELECT COALESCE(substr(taken,1,4),'?') year, status, COUNT(*) n
+                             FROM assets GROUP BY 1, 2 ORDER BY 1""")
+        err_rows = self.qd("""SELECT status, COALESCE(error,'') error, COUNT(*) n, GROUP_CONCAT(filename, '|') files
+                              FROM assets WHERE status IN ('error','skipped') GROUP BY status, substr(error,1,140)
+                              ORDER BY n DESC LIMIT 30""")
+        for e in err_rows:
+            e["samples"] = (e.pop("files") or "").split("|")[:5]
+        largest = self.qd("""SELECT filename, type, size, gp_id dest FROM assets WHERE status='done' AND size IS NOT NULL
+                             ORDER BY size DESC LIMIT 10""")
+        albums = self.q("SELECT COUNT(*) FROM albums")[0][0]
+        album_items = dict(self.q("SELECT added, COUNT(*) FROM album_items GROUP BY added"))
+        return {"by_status": by_status, "by_type": by_type, "by_year": by_year, "errors": err_rows,
+                "largest": largest, "albums_created": albums,
+                "album_items": {"added": album_items.get(1, 0), "pending": album_items.get(0, 0),
+                                "rejected": album_items.get(2, 0)},
+                "runs": self.runs()}
+
+    def export_rows(self):
+        with self.lock:
+            cur = self.db.execute("""SELECT filename, type, size, taken, status, gp_id, error, immich_id, updated
+                                     FROM assets ORDER BY taken""")
+            return cur.fetchall()
+
     def reset(self):
-        self.q("DELETE FROM assets")
-        self.q("DELETE FROM albums")
-        self.q("DELETE FROM album_items")
+        for t in ("assets", "albums", "album_items", "events", "runs"):
+            self.q(f"DELETE FROM {t}")
 
 
 # ----------------------------------------------------------------------------- Immich
@@ -262,7 +373,11 @@ class GPhotos:
             delay = min(delay * 2, 300)
         raise RuntimeError(f"Google: gave up after retries ({url})")
 
-    def upload(self, path, filename, mime):
+    kind = "google"
+    max_sizes = (MAX_PHOTO, MAX_VIDEO)
+
+    def upload(self, path, a):
+        filename, mime = a["originalFileName"], a.get("originalMimeType")
         with open(path, "rb") as f:
             return self._req("POST", f"{GP}/uploads", data=f, extra_headers={
                 "Content-Type": "application/octet-stream",
@@ -287,20 +402,38 @@ class GPhotos:
 
 
 # ----------------------------------------------------------------------------- engine
+def _fmt_size(b):
+    b = float(b or 0)
+    for u in ("B", "KB", "MB", "GB"):
+        if b < 1024:
+            return f"{b:.0f} {u}" if u == "B" else f"{b:.1f} {u}"
+        b /= 1024
+    return f"{b:.1f} TB"
+
+
+PHASES = ["scanning", "uploading", "albums", "finished"]
+
+
 class Migrator:
     def __init__(self, data_dir):
         self.state = State(os.path.join(data_dir, "state.db"))
+        self.state.close_stale_runs()
         self.stop_event = threading.Event()
         self.thread = None
         self.lock = threading.Lock()
         self.logs = collections.deque(maxlen=300)
+        self.rate = collections.deque(maxlen=5000)       # (t, bytes) per completed upload
+        self.run_id = None
         self._reset_status("idle")
 
     # --- status
     def _reset_status(self, phase):
-        self.status = {"phase": phase, "total": 0, "queued": 0, "done_run": 0, "errors_run": 0,
-                       "bytes": 0, "current": [], "started": None, "finished": None,
-                       "message": "", "dry_run": False, "albums_total": 0, "albums_done": 0}
+        self.status = {"phase": phase, "stage": "", "total": 0, "queued": 0,
+                       "done_run": 0, "existing_run": 0, "dup_run": 0, "skipped_run": 0, "errors_run": 0,
+                       "bytes": 0, "workers": {}, "started": None, "finished": None, "message": "",
+                       "dry_run": False, "albums_total": 0, "albums_done": 0, "last_error": None,
+                       "scope": None, "dest": None, "library": None, "plan": None}
+        self.rate.clear()
 
     def set(self, **kw):
         with self.lock:
@@ -310,16 +443,42 @@ class Migrator:
         with self.lock:
             self.status[key] += n
 
-    def log(self, msg, level="info"):
-        self.logs.append({"t": time.time(), "level": level, "msg": msg})
+    def stage(self, text):
+        self.set(stage=text)
+
+    def log(self, msg, level="info", cat="run", file=None):
+        e = {"t": time.time(), "level": level, "cat": cat, "msg": msg, "file": file}
+        self.logs.append(e)
+        if level == "error":
+            self.set(last_error={"t": e["t"], "msg": msg, "file": file})
+        try:
+            self.state.event(self.run_id, level, cat, msg, file)
+        except Exception:
+            pass
 
     def snapshot(self):
         with self.lock:
             s = dict(self.status)
-            s["current"] = list(s["current"])
+            now = time.time()
+            s["workers"] = [{"id": k, **v, "elapsed": now - v["t"]} for k, v in self.status["workers"].items()]
+        recent = [(t, b) for t, b in list(self.rate) if now - t <= 60]
+        if len(recent) >= 2:
+            span = max(now - recent[0][0], 1)
+            s["rate_bps"] = sum(b for _, b in recent) / span
+            s["rate_ipm"] = len(recent) / span * 60
+        elif s["started"] and s["done_run"]:
+            span = max(now - s["started"], 1)
+            s["rate_bps"], s["rate_ipm"] = s["bytes"] / span, s["done_run"] / span * 60
+        else:
+            s["rate_bps"] = s["rate_ipm"] = 0
+        remaining = max(0, s["queued"] - s["done_run"] - s["existing_run"] - s["errors_run"])
+        s["remaining"] = remaining
+        s["eta"] = remaining / (s["rate_ipm"] / 60) if s["rate_ipm"] and s["phase"] == "uploading" else None
         s["running"] = self.running
         s["stats"] = self.state.stats()
-        s["logs"] = list(self.logs)[-100:]
+        s["logs"] = list(self.logs)[-60:]
+        s["run_id"] = self.run_id
+        s["phases"] = PHASES
         return s
 
     @property
@@ -331,93 +490,120 @@ class Migrator:
         if self.running:
             raise RuntimeError("A migration is already running")
         self.stop_event.clear()
+        self._limits = None if opts.get("dest") == "nextcloud" else (MAX_PHOTO, MAX_VIDEO)
         self._reset_status("scanning")
-        self.set(started=time.time(), dry_run=bool(opts.get("dry_run")))
+        scope = opts.get("scope") or ("albums" if opts.get("albums_only") else "all")
+        self.run_id = self.state.run_start(scope, opts.get("dest", "google"), opts.get("dry_run"))
+        self.set(started=time.time(), dry_run=bool(opts.get("dry_run")), scope=scope, dest=opts.get("dest", "google"))
         self.thread = threading.Thread(target=self._run, args=(immich, gp, opts), daemon=True)
         self.thread.start()
 
     def stop(self):
         self.stop_event.set()
-        self.log("Stop requested - finishing in-flight items...")
+        self.stage("Stopping - finishing files in progress")
+        self.log("Stop requested - finishing files already in progress", "warn")
 
     # --- run
     def _run(self, immich, gp, opts):
+        dest_name = "Nextcloud" if opts.get("dest") == "nextcloud" else "Google Photos"
+        self.log(f"{'Dry run' if opts.get('dry_run') else 'Migration'} started → {dest_name}"
+                 f"{' (' + gp.label() + ')' if gp is not None and hasattr(gp, 'label') else ''}")
         try:
             self._scan_and_migrate(immich, gp, opts)
             if self.stop_event.is_set():
-                self.set(phase="stopped", message="Stopped. Start again to resume.")
+                self.set(phase="stopped", message="Stopped. Press Start to resume where it left off.")
             else:
-                self.set(phase="finished", message="Migration complete.")
-                self.log("Finished.")
+                self.set(phase="finished", message="Dry run complete - nothing was uploaded." if opts.get("dry_run")
+                         else "Migration complete.")
         except QuotaExhausted:
-            self.set(phase="quota", message="Google daily quota reached. Progress saved - resume tomorrow.")
-            self.log("Google daily quota reached.", "warn")
+            self.set(phase="quota", message="Google daily upload limit reached. Progress is saved - press Start again tomorrow.")
+            self.log("Google daily quota reached", "warn")
         except Stopped:
-            self.set(phase="stopped", message="Stopped. Start again to resume.")
-        except GoogleAuthError as e:
+            self.set(phase="stopped", message="Stopped. Press Start to resume where it left off.")
+        except DestinationFatal as e:
             self.set(phase="error", message=str(e))
             self.log(f"Stopped: {e}", "error")
         except Exception as e:  # noqa
             self.set(phase="error", message=str(e)[:500])
             self.log(f"Fatal: {e}", "error")
         finally:
-            self.set(finished=time.time(), current=[])
+            s = self.status
+            self.set(finished=time.time(), workers={}, stage="")
+            dur = s["finished"] - (s["started"] or s["finished"])
+            self.log(f"Run ended ({s['phase']}) after {int(dur // 60)}m {int(dur % 60)}s - uploaded {s['done_run']}, "
+                     f"already there {s['existing_run']}, duplicates {s['dup_run']}, skipped {s['skipped_run']}, "
+                     f"errors {s['errors_run']}, {_fmt_size(s['bytes'])} sent",
+                     "error" if s["phase"] == "error" else "info")
+            self.state.run_update(self.run_id, finished=s["finished"], outcome=s["phase"], message=s["message"],
+                                  total=s["total"], queued=s["queued"], uploaded=s["done_run"],
+                                  existing=s["existing_run"], dups=s["dup_run"], skipped=s["skipped_run"],
+                                  errors=s["errors_run"], bytes=s["bytes"], albums=s["albums_done"])
 
     def _scan_and_migrate(self, immich, gp, opts):
         include_archived = bool(opts.get("include_archived"))
-        # scope: "all" (library + albums), "library" (photos not in any album), "albums" (selected albums)
-        scope = opts.get("scope") or ("albums" if opts.get("albums_only") else "all")
+        scope = self.status["scope"]
         recreate_albums = scope != "library" and opts.get("recreate_albums", True)
         selected = set(opts.get("album_ids") or [])
         dry = bool(opts.get("dry_run"))
-        self.log(f"Scope: {SCOPE_NAMES.get(scope, scope)}")
+        self.log(f"Scope: {SCOPE_NAMES.get(scope, scope)}"
+                 f"{' + archived' if include_archived else ''}{' · albums on' if recreate_albums else ' · albums off'}",
+                 cat="scan")
 
-        self.log("Reading Immich albums...")
+        self.stage("Reading albums from Immich")
         all_albums = immich.albums()
         albums = [a for a in all_albums if a["id"] in selected] if selected and scope != "library" else all_albums
         album_assets = {}
-        for al in albums:
+        for n, al in enumerate(albums, 1):
             if self.stop_event.is_set():
                 raise Stopped()
+            self.stage(f"Reading albums from Immich ({n}/{len(albums)})")
             try:
                 items = immich.album_assets(al["id"])
             except RuntimeError as e:
-                self.log(str(e), "warn")
+                self.log(str(e), "warn", "scan")
                 continue
             for a in items:
                 album_assets[a["id"]] = a
                 if scope != "library":
                     self.state.q("INSERT OR IGNORE INTO album_items(album_immich_id, immich_asset_id) VALUES(?,?)",
                                  al["id"], a["id"])
-        self.log(f"{len(albums)} albums, {len(album_assets)} album assets")
+        self.log(f"Found {len(albums)} albums with {len(album_assets)} photos/videos", cat="scan")
 
+        library = {}
         if scope == "albums":
             assets = list(album_assets.values())
         else:
-            self.log("Reading Immich library (this can take a minute)...")
-            assets = read_library(immich, include_archived, self.log)
+            self.stage("Reading library from Immich")
+            assets = read_library(immich, include_archived, lambda m, lvl="info": self.log(m, lvl, "scan"))
             lib_count = len([a for a in assets if wanted(a, include_archived)])
-            try:   # sanity check against Immich's own totals
+            try:
                 st = immich.get("/assets/statistics")
-                expected = st.get("total") or 0
+                library = {"immich_images": st.get("images"), "immich_videos": st.get("videos"),
+                           "immich_total": st.get("total")}
                 read_all = len([a for a in assets if wanted(a, True)])
-                if include_archived and expected and read_all < expected * 0.99:
-                    self.log(f"Warning: Immich reports {expected} items but only {read_all} were read. "
-                             f"Some photos may be missed - please report this.", "warn")
+                if include_archived and st.get("total") and read_all < st["total"] * 0.99:
+                    self.log(f"Immich reports {st['total']} items but only {read_all} were read - some may be missed",
+                             "warn", "scan")
                 else:
-                    self.log(f"Immich reports {st.get('images')} photos and {st.get('videos')} videos")
+                    self.log(f"Immich reports {st.get('images')} photos and {st.get('videos')} videos", cat="scan")
             except Exception:
                 pass
             in_alb = len([a for a in assets if a["id"] in album_assets])
-            self.log(f"Immich library: {lib_count} items ({in_alb} in albums, {lib_count - in_alb} not in any album)")
+            library.update(read=lib_count, in_albums=in_alb, not_in_albums=lib_count - in_alb)
+            self.log(f"Read {lib_count} items from the library ({in_alb} in albums, {lib_count - in_alb} not in any album)",
+                     cat="scan")
             if scope == "library":
                 assets = [a for a in assets if a["id"] not in album_assets]
-            elif recreate_albums:   # include photos shared into your albums by other users
+            elif recreate_albums:
                 have = {a["id"] for a in assets}
-                assets += [a for i, a in album_assets.items() if i not in have]
+                extra = [a for i, a in album_assets.items() if i not in have]
+                if extra:
+                    self.log(f"Including {len(extra)} photos shared into your albums by other users", cat="scan")
+                assets += extra
         assets = [a for a in assets if wanted(a, include_archived)]
-        self.set(total=len(assets))
-        self.log(f"{len(assets)} assets in scope")
+        photos = sum(1 for a in assets if a.get("type") != "VIDEO")
+        self.set(total=len(assets), library=library)
+        self.log(f"{len(assets)} items in scope ({photos} photos, {len(assets) - photos} videos)", cat="scan")
         if not recreate_albums:
             albums = []
 
@@ -428,7 +614,7 @@ class Migrator:
             interrupted = e
         if recreate_albums and not (dry and interrupted):
             if interrupted:
-                self.log("Adding photos uploaded so far to their albums...")
+                self.log("Adding photos uploaded so far to their albums", cat="album")
             try:
                 self._migrate_albums(gp, albums, dry, honor_stop=not interrupted)
             except (QuotaExhausted, Stopped):
@@ -438,14 +624,20 @@ class Migrator:
             raise interrupted
 
     def _migrate_assets(self, immich, gp, assets, dry):
+        self.stage("Comparing with previous runs")
         todo, later_dups, queued_sums = [], [], set()
+        already = dups = skipped = 0
+        planned_bytes = 0
         for a in assets:
             st = self.state.asset_status(a["id"])
-            if st in ("done", "dup", "skipped"):
+            if st in ("done", "dup", "skipped", "existing"):
+                already += 1
                 continue
             dup_of = a.get("checksum") and self.state.done_checksum(a["checksum"])
             if dup_of:
-                self.state.mark(a, "dup", gp_id=dup_of)
+                self.state.mark(a, "dup", gp_id=dup_of, run_id=self.run_id)
+                self.inc("dup_run")
+                dups += 1
                 continue
             if a.get("checksum") in queued_sums:
                 later_dups.append(a)
@@ -453,62 +645,100 @@ class Migrator:
             if a.get("checksum"):
                 queued_sums.add(a["checksum"])
             size = (a.get("exifInfo") or {}).get("fileSizeInByte") or 0
-            limit = MAX_VIDEO if a.get("type") == "VIDEO" else MAX_PHOTO
-            if size > limit:
-                self.state.mark(a, "skipped", error=f"Too large for Google Photos ({size / 1024**2:.0f} MB)")
+            limits = self._limits
+            limit = (limits[1] if a.get("type") == "VIDEO" else limits[0]) if limits else None
+            if limit and size > limit:
+                err = f"Too large for Google Photos ({_fmt_size(size)})"
+                self.state.mark(a, "skipped", error=err, run_id=self.run_id)
+                self.inc("skipped_run")
+                self.log(f"Skipped {a.get('originalFileName')}: {err}", "warn", "upload", a.get("originalFileName"))
+                skipped += 1
                 continue
+            planned_bytes += size
             todo.append(a)
 
-        self.set(queued=len(todo), phase="dry-run" if dry else "uploading")
-        self.log(f"{len(todo)} assets to upload")
+        plan = {"todo": len(todo), "done_before": already, "dups": dups + len(later_dups), "skipped": skipped,
+                "bytes": planned_bytes}
+        self.set(queued=len(todo), plan=plan, phase="dry-run" if dry else "uploading")
+        self.log(f"Plan: {len(todo)} to upload ({_fmt_size(planned_bytes)}), {already} done in earlier runs, "
+                 f"{plan['dups']} duplicates, {skipped} too large", cat="scan")
         if dry or not todo:
+            self.stage("")
             return
+        self.stage("Uploading")
 
-        tmpdir = tempfile.mkdtemp(prefix="immich2gp_")
+        tmpdir = tempfile.mkdtemp(prefix="immich_mig_")
         pending = []
+        dest_word = "Nextcloud" if self.status["dest"] == "nextcloud" else "Google Photos"
 
         def flush():
             batch, pending[:] = pending[:BATCH], pending[BATCH:]
             if not batch:
                 return
-            results = gp.batch_create([(t, a["originalFileName"], a.get("_desc")) for t, a in batch])
+            uploads = [(t, a, sz) for t, a, sz in batch if not getattr(t, "existing", False)]
+            for t, a, sz in batch:
+                if getattr(t, "existing", False):
+                    self.state.mark(a, "existing", gp_id=str(t), size=sz, run_id=self.run_id)
+                    self.inc("existing_run")
+                    self.log(f"Already in {dest_word}: {a['originalFileName']}", "debug", "upload", a["originalFileName"])
+            if not uploads:
+                return
+            results = gp.batch_create([(t, a["originalFileName"], a.get("_desc")) for t, a, _ in uploads])
             by_token = {r.get("uploadToken"): r for r in results}
-            for token, a in batch:
+            for token, a, sz in uploads:
                 r = by_token.get(token, {})
                 if r.get("mediaItem"):
-                    self.state.mark(a, "done", gp_id=r["mediaItem"]["id"])
+                    gid = r["mediaItem"]["id"]
+                    self.state.mark(a, "done", gp_id=gid, size=sz, run_id=self.run_id)
                     self.inc("done_run")
+                    where = f" → {gid}" if self.status["dest"] == "nextcloud" else ""
+                    self.log(f"Uploaded {a['originalFileName']} ({_fmt_size(sz)}){where}", "debug", "upload",
+                             a["originalFileName"])
                 else:
                     err = json.dumps(r.get("status", {}))[:300]
-                    self.state.mark(a, "error", error=err)
+                    self.state.mark(a, "error", error=err, run_id=self.run_id)
                     self.inc("errors_run")
-                    self.log(f"Create failed {a['originalFileName']}: {err}", "error")
+                    self.log(f"Create failed for {a['originalFileName']}: {err}", "error", "upload", a["originalFileName"])
+
+        def wset(**kw):
+            with self.lock:
+                w = self.status["workers"].get(threading.get_ident())
+                if w:
+                    w.update(kw)
 
         def work(a):
             if self.stop_event.is_set():
                 raise Stopped()
             name = a["originalFileName"]
+            key = threading.get_ident()
             with self.lock:
-                self.status["current"].append(name)
+                self.status["workers"][key] = {"file": name, "stage": "Checking", "type": a.get("type"),
+                                               "size": (a.get("exifInfo") or {}).get("fileSizeInByte"), "t": time.time()}
             path = os.path.join(tmpdir, a["id"])
             try:
+                existing = getattr(gp, "existing", None)
+                found = existing(a) if existing else None
+                if found:
+                    return ExistingToken(found), (a.get("exifInfo") or {}).get("fileSizeInByte")
+                wset(stage="Downloading from Immich")
                 immich.download(a["id"], path, self.stop_event)
                 size = os.path.getsize(path)
-                token = gp.upload(path, name, a.get("originalMimeType"))
-                self.inc("bytes", size)
+                wset(stage=f"Uploading to {dest_word}", size=size)
+                token = gp.upload(path, a)
+                if not getattr(token, "existing", False):
+                    self.inc("bytes", size)
+                    self.rate.append((time.time(), size))
                 a["_desc"] = ((a.get("exifInfo") or {}).get("description") or "")[:1000]
-                return token
+                return token, size
             finally:
                 with self.lock:
-                    if name in self.status["current"]:
-                        self.status["current"].remove(name)
+                    self.status["workers"].pop(key, None)
                 if os.path.exists(path):
                     os.remove(path)
 
         quota_hit, auth_err = False, None
         workers = max(1, min(int(self._opt_workers), 16))
         with ThreadPoolExecutor(max_workers=workers) as ex:
-            # feed the pool gradually so Stop takes effect quickly
             it = iter(todo)
             futures = {}
             for a in it:
@@ -519,26 +749,27 @@ class Migrator:
                 fut = next(as_completed(futures))
                 a = futures.pop(fut)
                 try:
-                    pending.append((fut.result(), a))
+                    token, size = fut.result()
+                    pending.append((token, a, size))
                 except Stopped:
                     pass
                 except QuotaExhausted:
                     quota_hit = True
                     self.stop_event.set()
-                except GoogleAuthError as e:
-                    auth_err = auth_err or e   # file stays pending; retried on next start
+                except DestinationFatal as e:
+                    auth_err = auth_err or e
                     self.stop_event.set()
                 except Exception as e:  # noqa
-                    self.state.mark(a, "error", error=str(e)[:300])
+                    self.state.mark(a, "error", error=str(e)[:300], run_id=self.run_id)
                     self.inc("errors_run")
-                    self.log(f"Upload failed {a['originalFileName']}: {e}", "error")
+                    self.log(f"Upload failed for {a['originalFileName']}: {e}", "error", "upload", a["originalFileName"])
                 if len(pending) >= BATCH:
                     try:
                         flush()
                     except QuotaExhausted:
                         quota_hit = True
                         self.stop_event.set()
-                    except GoogleAuthError as e:
+                    except DestinationFatal as e:
                         auth_err = auth_err or e
                         self.stop_event.set()
                         pending.clear()
@@ -552,23 +783,25 @@ class Migrator:
             except QuotaExhausted:
                 quota_hit = True
                 break
-            except GoogleAuthError as e:
+            except DestinationFatal as e:
                 auth_err = e
                 break
         try:
             os.rmdir(tmpdir)
         except OSError:
             pass
-        for a in later_dups:   # same checksum as an item uploaded in this run
+        for a in later_dups:
             gid = self.state.done_checksum(a["checksum"])
             if gid:
-                self.state.mark(a, "dup", gp_id=gid)
+                self.state.mark(a, "dup", gp_id=gid, run_id=self.run_id)
+                self.inc("dup_run")
         if auth_err:
             raise auth_err
         if quota_hit:
             raise QuotaExhausted("daily quota")
 
     _opt_workers = 4
+    _limits = (MAX_PHOTO, MAX_VIDEO)
 
     def _add_safely(self, gp, album_id, chunk):
         """Add (immich_id, gp_id) pairs; on 'invalid media item id' bisect to isolate the bad ones."""
@@ -585,14 +818,16 @@ class Migrator:
 
     def _migrate_albums(self, gp, albums, dry, honor_stop=True):
         self.set(phase="albums", albums_total=len(albums), albums_done=0)
-        for al in albums:
+        for n, al in enumerate(albums, 1):
             if honor_stop and self.stop_event.is_set():
                 raise Stopped()
             title = al.get("albumName") or "Untitled"
+            self.stage(f"Albums: {title} ({n}/{len(albums)})")
             row = self.state.q("SELECT gp_id FROM albums WHERE immich_id=?", al["id"])
             gp_album = row[0][0] if row and row[0][0] else None
             if dry:
-                self.log(f"Would create album '{title}'" if not gp_album else f"Album '{title}' exists")
+                self.log(f"Would create album '{title}'" if not gp_album else f"Album '{title}' already exists",
+                         cat="album")
                 self.inc("albums_done")
                 continue
             rows = self.state.q("""SELECT ai.immich_asset_id, a.gp_id FROM album_items ai
@@ -604,14 +839,21 @@ class Migrator:
                 if gid not in seen:
                     seen.add(gid)
                     ids.append((iid, gid))
-            if not ids:                      # nothing uploaded for this album yet - don't create it empty
+            if not ids:
                 self.inc("albums_done")
                 continue
             if not gp_album:
-                gp_album = gp.create_album(title)
+                try:
+                    gp_album = gp.create_album(title)
+                except (QuotaExhausted, DestinationFatal, Stopped):
+                    raise
+                except Exception as e:  # noqa
+                    self.log(f"Couldn't create album '{title}': {e}", "error", "album")
+                    self.inc("albums_done")
+                    continue
                 self.state.q("INSERT OR REPLACE INTO albums(immich_id, title, gp_id) VALUES(?,?,?)",
                              al["id"], title, gp_album)
-                self.log(f"Created album '{title}'")
+                self.log(f"Created album '{title}'", cat="album")
             added, rejected = 0, []
             try:
                 for i in range(0, len(ids), BATCH):
@@ -619,22 +861,28 @@ class Migrator:
                     for iid, _ in ok:
                         self.state.q("UPDATE album_items SET added=1 WHERE album_immich_id=? AND immich_asset_id=?",
                                      al["id"], iid)
-                    for iid, _ in bad:   # 2 = Google refused; don't retry every run
+                    for iid, _ in bad:
                         self.state.q("UPDATE album_items SET added=2 WHERE album_immich_id=? AND immich_asset_id=?",
                                      al["id"], iid)
                     added += len(ok)
                     rejected += bad
-            except (QuotaExhausted, GoogleAuthError, Stopped):
+            except (QuotaExhausted, DestinationFatal, Stopped):
                 raise
-            except Exception as e:  # noqa - one bad album shouldn't kill the run
-                self.log(f"Album '{title}': {e}", "error")
-            self.log(f"Album '{title}': added {added} items")
+            except Exception as e:  # noqa
+                self.log(f"Album '{title}': {e}", "error", "album")
+            self.log(f"Album '{title}': added {added} items", cat="album")
             if rejected:
                 names = [r[0] for r in self.state.q(
                     "SELECT filename FROM assets WHERE immich_id IN (%s) LIMIT 5" % ",".join("?" * min(len(rejected), 5)),
                     *[iid for iid, _ in rejected[:5]])]
-                self.log(f"Album '{title}': {len(rejected)} item(s) couldn't be added - they already existed in your "
+                self.log(f"Album '{title}': {len(rejected)} item(s) couldn't be added - they were already in your "
                          f"Google Photos before this tool uploaded them, and Google only lets apps add their own "
-                         f"uploads to albums. They are in your library, just not in this album. "
-                         f"e.g. {', '.join(names)}", "warn")
+                         f"uploads to albums. They're in your library, just not in this album. "
+                         f"e.g. {', '.join(names)}", "warn", "album")
             self.inc("albums_done")
+        self.stage("")
+
+
+class ExistingToken(str):
+    """A destination path for a file that was already there (no upload needed)."""
+    existing = True

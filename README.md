@@ -1,8 +1,25 @@
-# immich2gphotos (web)
+# Immich Migrator
 
-A self-hosted web app that copies your Immich library and albums to Google Photos. You get live progress, a Start/Stop button, and the ability to resume.
+A self-hosted web app that copies your Immich library – photos, videos, albums and original dates – to **Google Photos** or **Nextcloud**.
 
-## 1. Google Cloud (one-time)
+- **Multiple migrations**, each with its own Immich account, destination, options and progress
+- **Google Photos**: uploads via the Photos Library API and recreates albums
+- **Nextcloud**: uploads over WebDAV into `Photos/YEAR/MONTH` (configurable), keeps original dates for Memories, chunked uploads for large videos, skips files that are already there, optional Nextcloud Photos albums
+- **Live status**: stage tracker, what each parallel worker is doing, speed and time left
+- **Activity log**: persistent, filterable and searchable, with per-file entries; downloadable
+- **Reports**: run history, outcome, by-year chart, photos vs videos, problems grouped by cause, per-file CSV export
+- Resumable, de-duplicated, password-protected
+
+## Nextcloud setup
+1. In Nextcloud: Personal settings → Security → **Create new app password**.
+2. In the app: New migration → **Nextcloud** → enter the URL, username and app password → **Save & test**.
+3. Choose the folder (default `Photos`) and layout (Year / Month, Year, or a single folder).
+4. Files with the same name and size already in the target folder are skipped, so photos uploaded earlier (e.g. by the iOS app) aren't duplicated. Different files with the same name get a suffix – nothing is ever overwritten.
+5. Large uploads: if Nextcloud is behind a reverse proxy, allow large request bodies (Nginx Proxy Manager: `client_max_body_size 0;`). Files over 100 MB are sent in 50 MB chunks.
+
+## Google Photos setup
+
+### 1. Google Cloud (one-time)
 1. Create a project → **APIs & Services → Library** → enable **Photos Library API**.
 2. **OAuth consent screen** → External → add yourself as a test user. Click **Publish app** so refresh tokens don't expire after 7 days. For personal use, the app doesn't need verification.
 3. **Credentials → Create OAuth client ID → Web application**.
@@ -11,7 +28,7 @@ A self-hosted web app that copies your Immich library and albums to Google Photo
 
 > Google accepts `http://` redirect URIs only for `localhost`. To reach the app from another machine, put it behind HTTPS (Nginx Proxy Manager works) and set `PUBLIC_URL` to that address.
 
-## 2. Run
+## Run
 
 The image is published to `ghcr.io/andyxheli/immich2gphotos:latest` (amd64 + arm64). It's rebuilt on every push to `main`. Tags like `v1.0.0` also publish `1.0.0` and `1.0`.
 

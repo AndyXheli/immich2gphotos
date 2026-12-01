@@ -1,6 +1,7 @@
 """immich2gphotos web app - FastAPI backend (multiple migration jobs)."""
 
 import base64
+import re
 import hashlib
 import json
 import os
@@ -11,13 +12,14 @@ import uuid
 from urllib.parse import parse_qs, urlparse
 
 from fastapi import FastAPI, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import Flow
 
 import time
 
-from migrator import SCOPES, GPhotos, Immich, Migrator, count_library
+from migrator import SCOPES, DestinationFatal, GPhotos, Immich, Migrator, count_library
+from nextcloud import LAYOUTS, Nextcloud
 
 DATA = os.environ.get("DATA_DIR", "/data")
 # Optional env overrides - everything can be configured in the UI.
@@ -120,6 +122,31 @@ class Job:
             f.write(creds.to_json())
         os.chmod(self.token_path, 0o600)
 
+    @property
+    def dest(self):
+        return self.cfg.get("dest", "google")
+
+    def nextcloud(self):
+        c = self.cfg
+        if not (c.get("nc_url") and c.get("nc_user") and c.get("nc_pass")):
+            raise HTTPException(400, "Nextcloud URL, username and app password are not set for this migration")
+        return Nextcloud(c["nc_url"], c["nc_user"], c["nc_pass"], c.get("nc_folder", "Photos"),
+                         c.get("nc_layout", "year/month"), verify=c.get("nc_verify_tls", True))
+
+    def dest_connected(self):
+        if self.dest == "nextcloud":
+            return bool(self.cfg.get("nc_ok"))
+        creds = self.creds()
+        return bool(creds and creds.refresh_token)
+
+    def dest_label(self):
+        c = self.cfg
+        if self.dest == "nextcloud":
+            if not c.get("nc_url"):
+                return "Nextcloud – not set up"
+            return f"{c.get('nc_user')} @ {urlparse(c['nc_url']).hostname}"
+        return c.get("google_email") or ("Google connected" if self.dest_connected() else "No Google account")
+
     def immich(self):
         c = self.cfg
         if not c.get("immich_url") or not c.get("immich_key"):
@@ -128,11 +155,11 @@ class Job:
 
     def summary(self):
         c, m = self.cfg, self.migrator.snapshot()
-        creds = self.creds()
         st = m["stats"]
         return {"id": self.id, "name": c.get("name", "Migration"), "created": c.get("created", 0),
                 "immich_url": c.get("immich_url", ""), "google_email": c.get("google_email", ""),
-                "google_connected": bool(creds and creds.refresh_token),
+                "dest": self.dest, "dest_label": self.dest_label(),
+                "google_connected": self.dest_connected(),
                 "phase": m["phase"], "running": m["running"], "total": m["total"],
                 "done": st.get("done", 0) + st.get("dup", 0) + st.get("skipped", 0),
                 "errors": st.get("error", 0)}
@@ -372,6 +399,7 @@ async def create_job(request: Request):
     if src:   # reuse Immich connection from another migration
         c = src.cfg
         extra = {k: c.get(k) for k in ("immich_url", "immich_key", "verify_tls")}
+    extra["dest"] = "nextcloud" if body.get("dest") == "nextcloud" else "google"
     return {"id": new_job(name[:80], **extra).id}
 
 
@@ -387,6 +415,12 @@ def job_state(jid: str):
             "verify_tls": c.get("verify_tls", True),
             "google_connected": bool(creds and creds.refresh_token),
             "google_email": c.get("google_email", ""),
+            "dest": job.dest, "dest_label": job.dest_label(), "dest_connected": job.dest_connected(),
+            "has_progress": bool(job.migrator.state.stats()),
+            "nextcloud": {"url": c.get("nc_url", ""), "user": c.get("nc_user", ""),
+                          "pass_set": bool(c.get("nc_pass")), "folder": c.get("nc_folder", "Photos"),
+                          "layout": c.get("nc_layout", "year/month"), "verify_tls": c.get("nc_verify_tls", True),
+                          "ok": bool(c.get("nc_ok")), "info": c.get("nc_info", {}), "layouts": LAYOUTS},
             "options": c.get("options", {}),
             "counts": job.counts,
             "migration": job.migrator.snapshot()}
@@ -416,6 +450,47 @@ async def job_config(jid: str, request: Request):
             os.remove(job.counts_path)
     job.save(c)
     return {"ok": True}
+
+
+@app.post("/api/jobs/{jid}/dest")
+async def set_dest(jid: str, request: Request):
+    job, body = get_job(jid), await request.json()
+    dest = "nextcloud" if body.get("dest") == "nextcloud" else "google"
+    if dest != job.dest and job.migrator.state.stats():
+        raise HTTPException(409, "This migration already uploaded files. Create a new migration for a different destination.")
+    job.update(dest=dest)
+    return {"ok": True}
+
+
+@app.post("/api/jobs/{jid}/nextcloud")
+async def nextcloud_config(jid: str, request: Request):
+    job, body = get_job(jid), await request.json()
+    c = job.cfg
+    if "url" in body:
+        url = body["url"].strip().rstrip("/")
+        if url and not url.startswith(("http://", "https://")):
+            url = "https://" + url
+        c["nc_url"] = re.sub(r"/(index\.php.*|apps/.*|remote\.php.*)$", "", url)
+    for k, ck in (("user", "nc_user"), ("folder", "nc_folder"), ("layout", "nc_layout")):
+        if k in body:
+            c[ck] = (body[k] or "").strip()
+    if body.get("password"):
+        c["nc_pass"] = body["password"].strip()
+    if "verify_tls" in body:
+        c["nc_verify_tls"] = bool(body["verify_tls"])
+    c["nc_folder"] = (c.get("nc_folder") or "Photos").strip("/") or "Photos"
+    c["nc_ok"] = False
+    job.save(c)
+    try:
+        info = job.nextcloud().test()
+    except HTTPException:
+        raise
+    except DestinationFatal as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:
+        raise HTTPException(400, f"Couldn't connect to Nextcloud: {e}")
+    job.update(nc_ok=True, nc_info=info)
+    return {"ok": True, **info}
 
 
 @app.delete("/api/jobs/{jid}")
@@ -484,11 +559,17 @@ async def start(jid: str, request: Request):
     job, opts = get_job(jid), await request.json()
     immich = job.immich()
     gp = None
+    opts["dest"] = job.dest
     if not opts.get("dry_run"):
-        creds = job.creds()
-        if not creds:
-            raise HTTPException(400, "Connect a Google account to this migration first")
-        gp = GPhotos(creds, on_refresh=job.save_creds)
+        if job.dest == "nextcloud":
+            if not job.cfg.get("nc_ok"):
+                raise HTTPException(400, "Connect Nextcloud for this migration first (Save & test)")
+            gp = job.nextcloud()
+        else:
+            creds = job.creds()
+            if not creds:
+                raise HTTPException(400, "Connect a Google account to this migration first")
+            gp = GPhotos(creds, on_refresh=job.save_creds)
     job.update(options={k: opts.get(k) for k in
                         ("scope", "include_archived", "recreate_albums", "album_ids", "workers")})
     if opts.get("scope") == "albums" and not opts.get("album_ids") and opts.get("album_ids") is not None:
@@ -510,6 +591,53 @@ def stop(jid: str):
 @app.get("/api/jobs/{jid}/errors")
 def errors(jid: str):
     return get_job(jid).migrator.state.errors()
+
+
+@app.get("/api/jobs/{jid}/events")
+def events(jid: str, after: int = 0, before: int = 0, levels: str = "", q: str = "", run: int = 0, limit: int = 300):
+    lv = [x for x in levels.split(",") if x] or None
+    return get_job(jid).migrator.state.events(after=after, before=before or None, levels=lv, q=q or None,
+                                              run_id=run or None, limit=max(1, min(limit, 2000)))
+
+
+@app.get("/api/jobs/{jid}/log.txt")
+def log_txt(jid: str, levels: str = "", run: int = 0):
+    job = get_job(jid)
+    lv = [x for x in levels.split(",") if x] or None
+    rows = job.migrator.state.events(levels=lv, run_id=run or None, limit=500_000)
+    out = "\n".join(f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(e['t']))}  {e['level'].upper():5}  "
+                     f"[run {e['run_id'] or '-'}] {e['msg']}" for e in rows)
+    name = re.sub(r"[^A-Za-z0-9_-]+", "_", job.cfg.get("name", "migration"))
+    return PlainTextResponse(out + "\n", headers={"Content-Disposition": f'attachment; filename="{name}-log.txt"'})
+
+
+@app.get("/api/jobs/{jid}/report")
+def report(jid: str):
+    job = get_job(jid)
+    r = job.migrator.state.report()
+    r["counts"] = job.counts if job.counts.get("status") == "done" else None
+    r["dest"], r["dest_label"] = job.dest, job.dest_label()
+    return r
+
+
+@app.get("/api/jobs/{jid}/report.csv")
+def report_csv(jid: str, status: str = ""):
+    import csv
+    import io
+    job = get_job(jid)
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["file", "type", "size_bytes", "taken", "status", "destination", "error", "immich_id", "updated"])
+    wanted_status = set(x for x in status.split(",") if x)
+    for row in job.migrator.state.export_rows():
+        if wanted_status and row[4] not in wanted_status:
+            continue
+        row = list(row)
+        row[8] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(row[8])) if row[8] else ""
+        w.writerow(row)
+    name = re.sub(r"[^A-Za-z0-9_-]+", "_", job.cfg.get("name", "migration"))
+    return Response(buf.getvalue(), media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{name}-report.csv"'})
 
 
 @app.post("/api/jobs/{jid}/reset")

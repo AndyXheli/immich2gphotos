@@ -3,411 +3,775 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Immich → Google Photos</title>
+<title>Immich Migrator</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%235b6cff'/%3E%3Cpath d='M9 12h11l-3-3M23 20H12l3 3' stroke='white' stroke-width='2.4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
-  :root {
-    --bg: #0f1115; --card: #171a21; --line: #262a33; --text: #e6e8ec; --muted: #8b919c;
-    --accent: #4f8cff; --ok: #34c47c; --warn: #f0b429; --err: #ef5350; --radius: 12px;
-  }
-  @media (prefers-color-scheme: light) {
-    :root { --bg: #f5f6f8; --card: #fff; --line: #e3e6ea; --text: #16181d; --muted: #646b76; }
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text);
-         font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-  .wrap { max-width: 1020px; margin: 0 auto; padding: 0 20px; }
-  header { padding: 26px 0 6px; display: flex; align-items: flex-end; gap: 16px; }
-  header h1 { margin: 0; font-size: 22px; font-weight: 650; letter-spacing: -.01em; }
-  header p { margin: 2px 0 0; color: var(--muted); }
-  header .spacer { flex: 1; }
-  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding-bottom: 60px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; }
-  .card.wide { grid-column: 1 / -1; }
-  .card h2 { margin: 0 0 12px; font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
-  .step { width: 22px; height: 22px; border-radius: 50%; background: var(--line); color: var(--muted);
-          display: inline-grid; place-items: center; font-size: 12px; font-weight: 700; flex: none; }
-  .step.done { background: var(--ok); color: #fff; }
-  label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
-  input[type=text], input[type=password], input[type=number] {
-    width: 100%; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--line);
-    background: var(--bg); color: var(--text); font: inherit; }
-  input:disabled { opacity: .6; }
-  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
-  button, .btn { appearance: none; border: 1px solid var(--line); background: var(--bg); color: var(--text);
-    padding: 8px 14px; border-radius: 8px; font: inherit; font-weight: 550; cursor: pointer; text-decoration: none; display: inline-block; }
-  button.primary, .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-  button.danger { color: var(--err); }
-  button.ghost { border-color: transparent; background: transparent; }
-  button:disabled, .btn.disabled { opacity: .5; cursor: not-allowed; pointer-events: none; }
-  .check { display: flex; align-items: center; gap: 8px; margin: 6px 0; color: var(--text); font-size: 14px; }
-  .pill { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--line); color: var(--muted); white-space: nowrap; }
-  .pill.ok { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
-  .pill.warn { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
-  .pill.err { background: color-mix(in srgb, var(--err) 18%, transparent); color: var(--err); }
-  .muted { color: var(--muted); font-size: 12px; }
-  code { font-size: 12px; background: var(--bg); padding: 2px 6px; border-radius: 4px; word-break: break-all; }
+:root {
+  --bg: #0d0f14; --bg2: #11141b; --panel: #151821; --panel2: #1a1e29; --line: #252a37; --line2: #2f3545;
+  --text: #e9ebf1; --text2: #a3a9b8; --text3: #6d7384;
+  --accent: #5b6cff; --accent2: #8a5bff; --accent-soft: rgb(91 108 255 / .14);
+  --good: #0aac23; --warn: #fbb315; --serious: #f18a59; --crit: #dc3c3d; --info: #338ced; --neutral: #6d7384;
+  --bar: #338ced; --radius: 14px; --shadow: 0 1px 0 rgb(255 255 255 / .03) inset, 0 8px 24px rgb(0 0 0 / .25);
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: light) {
+  :root { --bg: #f4f5f8; --bg2: #eef0f4; --panel: #ffffff; --panel2: #f7f8fa; --line: #e5e7ec; --line2: #d9dce3;
+          --text: #161922; --text2: #5a6070; --text3: #8a90a0; --accent-soft: rgb(91 108 255 / .1);
+          --good: #0aac23; --warn: #c98a00; --crit: #dc3c3d; --info: #257de0; --bar: #257de0;
+          --shadow: 0 1px 2px rgb(16 24 40 / .05), 0 6px 16px rgb(16 24 40 / .05); }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+       -webkit-font-smoothing: antialiased; }
+a { color: var(--accent); }
+svg.i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
-  /* settings */
-  details.settings { margin: 12px 0 16px; }
-  details.settings > summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 8px;
-    color: var(--muted); font-weight: 550; padding: 6px 0; }
-  details.settings > summary::before { content: "▸"; transition: transform .15s; }
-  details.settings[open] > summary::before { transform: rotate(90deg); }
-  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 8px; }
+/* layout */
+.app { display: grid; grid-template-columns: 272px 1fr; min-height: 100vh; align-items: start; }
+aside { background: var(--bg2); border-right: 1px solid var(--line); display: flex; flex-direction: column; position: sticky; top: 0; height: 100vh; }
+.brand { display: flex; align-items: center; gap: 10px; padding: 20px 18px 14px; font-weight: 700; font-size: 15px; letter-spacing: -.01em; }
+.brand .logo { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; color: #fff;
+               background: linear-gradient(135deg, var(--accent), var(--accent2)); box-shadow: 0 4px 14px rgb(91 108 255 / .35); }
+.brand small { display: block; font-weight: 500; font-size: 11px; color: var(--text3); letter-spacing: 0; }
+.side-label { padding: 10px 18px 6px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--text3); }
+.jobs { flex: 1; overflow: auto; padding: 0 10px; }
+.job { display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; padding: 10px; border-radius: 10px; border: 1px solid transparent;
+       background: none; color: var(--text); cursor: pointer; margin-bottom: 4px; font: inherit; }
+.job:hover { background: var(--panel); }
+.job.active { background: var(--panel); border-color: var(--line2); box-shadow: var(--shadow); }
+.job .dicon { width: 32px; height: 32px; border-radius: 9px; flex: none; }
+.job .meta { min-width: 0; flex: 1; }
+.job .meta b { display: block; font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.job .meta span { display: block; font-size: 11.5px; color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.minibar { height: 3px; background: var(--line); border-radius: 3px; margin-top: 6px; overflow: hidden; }
+.minibar > i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+.side-foot { padding: 12px; border-top: 1px solid var(--line); display: grid; gap: 6px; }
+main { min-width: 0; }
+.wrap { max-width: 1180px; margin: 0 auto; padding: 26px 30px 60px; }
 
-  /* job tabs */
-  .tabs { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 4px 0 16px; }
-  .tab { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line);
-         background: var(--card); cursor: pointer; min-width: 150px; text-align: left; }
-  .tab.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
-  .tab .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line); flex: none; }
-  .tab .dot.run { background: var(--accent); animation: pulse 1.2s infinite; }
-  .tab .dot.ok { background: var(--ok); } .tab .dot.warn { background: var(--warn); } .tab .dot.err { background: var(--err); }
-  .tab .t { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
-  .tab .t b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 180px; }
-  .tab .t span { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 180px; }
-  @keyframes pulse { 50% { opacity: .35; } }
+/* controls */
+button, .btn { appearance: none; display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--line2); background: var(--panel);
+  color: var(--text); padding: 8px 14px; border-radius: 10px; font: inherit; font-weight: 550; font-size: 13.5px; cursor: pointer;
+  text-decoration: none; white-space: nowrap; transition: background .15s, border-color .15s, transform .05s; }
+button:hover, .btn:hover { background: var(--panel2); border-color: var(--text3); }
+button:active { transform: translateY(1px); }
+button.primary, .btn.primary { background: linear-gradient(135deg, var(--accent), var(--accent2)); border-color: transparent; color: #fff;
+  box-shadow: 0 4px 14px rgb(91 108 255 / .3); }
+button.primary:hover { filter: brightness(1.08); }
+button.danger { color: var(--crit); }
+button.ghost { background: transparent; border-color: transparent; }
+button.ghost:hover { background: var(--panel2); }
+button.sm { padding: 5px 10px; font-size: 12.5px; border-radius: 8px; }
+button:disabled, .btn.disabled { opacity: .45; cursor: not-allowed; pointer-events: none; box-shadow: none; }
+.full { width: 100%; justify-content: center; }
+label.f { display: block; font-size: 12px; font-weight: 550; color: var(--text2); margin: 14px 0 6px; }
+input[type=text], input[type=password], input[type=number], input[type=search], select {
+  width: 100%; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line2); background: var(--bg2); color: var(--text);
+  font: inherit; outline: none; transition: border-color .15s, box-shadow .15s; }
+input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+input:disabled { opacity: .6; }
+.check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; color: var(--text); font-size: 13.5px; }
+.check input { width: 16px; height: 16px; accent-color: var(--accent); }
+.hint { font-size: 12px; color: var(--text3); margin-top: 6px; }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.spacer { flex: 1; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+code { font-family: var(--mono); font-size: 12px; background: var(--bg2); border: 1px solid var(--line); padding: 3px 7px; border-radius: 6px; word-break: break-all; }
 
-  .jobhead { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
-  .jobhead input { font-size: 18px; font-weight: 650; background: transparent; border: 1px solid transparent; padding: 4px 8px; margin-left: -8px; max-width: 420px; width: auto; field-sizing: content; min-width: 120px; }
-  .jobhead input:hover, .jobhead input:focus { border-color: var(--line); background: var(--card); }
+/* cards */
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; box-shadow: var(--shadow); }
+.card + .card { margin-top: 18px; }
+.grid2 > .card + .card, .grid3 > .card + .card { margin-top: 0; }
+.card h3 { margin: 0 0 4px; font-size: 15px; font-weight: 650; display: flex; align-items: center; gap: 8px; }
+.card .sub { color: var(--text3); font-size: 12.5px; margin: 0 0 14px; }
+.stack > * + * { margin-top: 18px; }
 
-  .summary { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--muted); margin: -4px 0 12px; }
-  .summary b { color: var(--text); font-variant-numeric: tabular-nums; }
-  .scopes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
-  .scope { display: flex; align-items: flex-start; gap: 10px; margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px;
-           background: var(--bg); cursor: pointer; color: var(--text); font-size: 14px; }
-  .scope:has(input:checked) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
-  .scope input { margin-top: 3px; }
-  .scope div { display: flex; flex-direction: column; flex: 1; line-height: 1.3; }
-  .scope div span { font-size: 12px; color: var(--muted); margin-top: 2px; }
-  .scope em { font-style: normal; font-weight: 650; font-size: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  @media (max-width: 760px) { .scopes { grid-template-columns: 1fr; } }
-  .albums { max-height: 220px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin-top: 8px; }
-  .albums .check span.count { margin-left: auto; color: var(--muted); font-size: 12px; }
-  .bar { height: 10px; background: var(--line); border-radius: 99px; overflow: hidden; margin: 14px 0 8px; }
-  .bar > div { height: 100%; background: var(--accent); width: 0; transition: width .4s; }
-  .stats { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; margin-top: 12px; }
-  .stat { background: var(--bg); border-radius: 8px; padding: 10px; }
-  .stat b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
-  .stat span { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
-  .log { background: var(--bg); border-radius: 8px; padding: 10px; height: 220px; overflow: auto;
-         font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; margin-top: 12px; }
-  .log .warn { color: var(--warn); } .log .error { color: var(--err); }
-  .current { font-size: 12px; color: var(--muted); min-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  details.errs { margin-top: 12px; } details.errs summary { cursor: pointer; color: var(--muted); }
-  table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
-  td { padding: 6px 4px; border-top: 1px solid var(--line); vertical-align: top; }
-  .empty { text-align: center; padding: 50px 20px; }
-  .empty h2 { justify-content: center; font-size: 18px; }
+/* pills & badges */
+.pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 99px;
+        background: var(--panel2); color: var(--text2); border: 1px solid var(--line); white-space: nowrap; }
+.pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: .9; }
+.pill.ok { color: var(--good); background: color-mix(in srgb, var(--good) 12%, transparent); border-color: color-mix(in srgb, var(--good) 30%, transparent); }
+.pill.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent); border-color: color-mix(in srgb, var(--warn) 30%, transparent); }
+.pill.err { color: var(--crit); background: color-mix(in srgb, var(--crit) 12%, transparent); border-color: color-mix(in srgb, var(--crit) 30%, transparent); }
+.pill.run { color: var(--accent); background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+.pill.run::before { animation: pulse 1.2s infinite; }
+.pill.plain::before { display: none; }
+@keyframes pulse { 50% { opacity: .25; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+.spin { animation: spin 1s linear infinite; }
 
-  dialog { border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); color: var(--text); padding: 20px; width: min(420px, 92vw); }
-  dialog::backdrop { background: rgb(0 0 0 / .5); }
-  select { width: 100%; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; }
+/* header */
+.head { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 18px; }
+.head .titles { flex: 1; min-width: 0; }
+.name-input { font-size: 24px; font-weight: 700; letter-spacing: -.02em; background: transparent; border: 1px solid transparent; color: var(--text);
+  padding: 2px 8px; margin-left: -9px; border-radius: 8px; width: 100%; max-width: 560px; font-family: inherit; }
+.name-input:hover { border-color: var(--line2); }
+.name-input:focus { border-color: var(--accent); background: var(--panel); outline: none; }
+.flow { display: flex; align-items: center; gap: 8px; margin-top: 6px; flex-wrap: wrap; color: var(--text2); font-size: 13px; }
+.chip { display: inline-flex; align-items: center; gap: 7px; padding: 4px 10px 4px 4px; border-radius: 99px; background: var(--panel); border: 1px solid var(--line); }
+.chip .dicon { width: 22px; height: 22px; border-radius: 7px; }
+.head .actions { display: flex; gap: 8px; align-items: center; }
+.menu { position: relative; }
+.menu-pop { position: absolute; right: 0; top: calc(100% + 6px); background: var(--panel); border: 1px solid var(--line2); border-radius: 12px; padding: 6px;
+            min-width: 210px; box-shadow: 0 12px 32px rgb(0 0 0 / .35); z-index: 20; display: none; }
+.menu-pop.open { display: block; }
+.menu-pop button { width: 100%; border: none; background: none; justify-content: flex-start; }
+.menu-pop button:hover { background: var(--panel2); }
 
-  #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg);
-           padding: 10px 16px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 10; }
-  #toast.show { opacity: 1; }
-  @media (max-width: 760px) { .grid, .two { grid-template-columns: 1fr; } .stats { grid-template-columns: repeat(3, 1fr); } }
+/* tabs */
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 22px; }
+.tab { background: none; border: none; border-bottom: 2px solid transparent; border-radius: 0; padding: 10px 14px; color: var(--text2); font-weight: 600; }
+.tab:hover { background: none; color: var(--text); }
+.tab.active { color: var(--text); border-bottom-color: var(--accent); }
+.tab .count { font-size: 11px; background: var(--crit); color: #fff; border-radius: 99px; padding: 0 6px; margin-left: 4px; }
+
+/* overview */
+.hero { display: grid; grid-template-columns: 200px 1fr; gap: 26px; align-items: center; }
+.ring { position: relative; width: 180px; height: 180px; }
+.ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.ring .c { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; }
+.ring .c b { font-size: 34px; font-weight: 750; letter-spacing: -.03em; font-variant-numeric: tabular-nums; display: block; line-height: 1.1; }
+.ring .c span { font-size: 12px; color: var(--text3); }
+.stage { font-size: 18px; font-weight: 650; letter-spacing: -.01em; display: flex; align-items: center; gap: 10px; }
+.stage-sub { color: var(--text2); margin-top: 4px; min-height: 21px; }
+.steps { display: flex; margin: 18px 0 16px; }
+.st { flex: 1; display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text3); font-weight: 600; position: relative; }
+.st::after { content: ""; flex: 1; height: 2px; background: var(--line2); margin: 0 10px; border-radius: 2px; }
+.st:last-child { flex: none; } .st:last-child::after { display: none; }
+.st .dot { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; border: 2px solid var(--line2); background: var(--panel); flex: none; }
+.st.done { color: var(--text2); } .st.done .dot { background: var(--good); border-color: var(--good); color: #fff; }
+.st.done::after { background: var(--good); }
+.st.now { color: var(--text); } .st.now .dot { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+.st.now .dot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1.2s infinite; }
+.metrics { display: flex; gap: 22px; flex-wrap: wrap; color: var(--text2); font-size: 13px; }
+.metrics b { color: var(--text); font-variant-numeric: tabular-nums; font-weight: 650; }
+.kpis { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; }
+.kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; box-shadow: var(--shadow); }
+.kpi .l { font-size: 12px; color: var(--text3); font-weight: 600; display: flex; align-items: center; gap: 6px; }
+.kpi .l i { width: 8px; height: 8px; border-radius: 3px; display: inline-block; }
+.kpi .v { font-size: 22px; font-weight: 700; letter-spacing: -.02em; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.kpi .s { font-size: 11.5px; color: var(--text3); }
+.workers { display: grid; gap: 8px; }
+.worker { display: grid; grid-template-columns: 30px 1fr auto auto; gap: 12px; align-items: center; padding: 9px 12px; background: var(--bg2);
+          border: 1px solid var(--line); border-radius: 10px; font-size: 13px; }
+.worker .ft { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: var(--panel2); color: var(--text2); }
+.worker .fn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 550; }
+.worker .fs { color: var(--text3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.wstage { font-size: 12px; color: var(--accent); display: flex; align-items: center; gap: 6px; }
+.empty { text-align: center; color: var(--text3); padding: 26px 10px; font-size: 13px; }
+.callout { display: flex; gap: 12px; padding: 14px 16px; border-radius: 12px; border: 1px solid; font-size: 13.5px; }
+.callout.err { background: color-mix(in srgb, var(--crit) 9%, transparent); border-color: color-mix(in srgb, var(--crit) 35%, transparent); }
+.callout.warn { background: color-mix(in srgb, var(--warn) 9%, transparent); border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
+.callout.info { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+.callout b { display: block; }
+.feed { font-size: 13px; }
+.feed .e { display: grid; grid-template-columns: 84px 1fr; gap: 10px; padding: 6px 0; border-bottom: 1px dashed var(--line); }
+.feed .e:last-child { border-bottom: none; }
+.feed time { white-space: nowrap; color: var(--text3); font-family: var(--mono); font-size: 12px; }
+
+/* setup */
+.dests { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.dest { position: relative; display: flex; gap: 14px; align-items: center; padding: 16px; border-radius: 14px; border: 1.5px solid var(--line2);
+        background: var(--bg2); cursor: pointer; text-align: left; transition: border-color .15s, transform .1s, box-shadow .15s; }
+.dest:hover { border-color: var(--text3); }
+.dest.sel { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); background: var(--panel); }
+.dest .dicon { width: 52px; height: 52px; border-radius: 14px; }
+.dest b { display: block; font-size: 15px; }
+.dest span { display: block; font-size: 12.5px; color: var(--text3); margin-top: 2px; }
+.dest .tick { position: absolute; top: 10px; right: 10px; width: 20px; height: 20px; border-radius: 50%; background: var(--accent); color: #fff;
+              display: none; place-items: center; }
+.dest.sel .tick { display: grid; }
+.dest.big { flex-direction: column; text-align: center; padding: 26px 18px; }
+.dest.big .dicon { width: 72px; height: 72px; border-radius: 20px; }
+.scopes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.scope { display: flex; gap: 10px; align-items: flex-start; padding: 14px; border-radius: 12px; border: 1.5px solid var(--line2); background: var(--bg2); cursor: pointer; }
+.scope:has(input:checked) { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); background: var(--panel); }
+.scope input { margin-top: 3px; accent-color: var(--accent); }
+.scope div { flex: 1; } .scope b { display: block; } .scope span { display: block; font-size: 12px; color: var(--text3); margin-top: 2px; }
+.scope em { font-style: normal; font-weight: 750; font-size: 18px; font-variant-numeric: tabular-nums; }
+.summary { display: flex; flex-wrap: wrap; gap: 6px 20px; font-size: 13px; color: var(--text2); margin-bottom: 14px; }
+.summary b { color: var(--text); font-variant-numeric: tabular-nums; }
+.albums { max-height: 240px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; padding: 6px 12px; margin-top: 10px; background: var(--bg2); }
+.albums .check { display: flex; padding: 5px 0; } .albums .check span.n { margin-left: auto; color: var(--text3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.steps-mini { counter-reset: s; margin: 0; padding: 0; list-style: none; }
+.steps-mini li { counter-increment: s; position: relative; padding-left: 28px; margin: 8px 0; font-size: 13px; color: var(--text2); }
+.steps-mini li::before { content: counter(s); position: absolute; left: 0; top: 0; width: 20px; height: 20px; border-radius: 50%; background: var(--panel2);
+                         border: 1px solid var(--line2); font-size: 11px; display: grid; place-items: center; font-weight: 700; color: var(--text); }
+
+/* activity */
+.toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+.seg { display: inline-flex; background: var(--bg2); border: 1px solid var(--line2); border-radius: 10px; padding: 3px; gap: 2px; }
+.seg button { border: none; background: none; padding: 5px 10px; font-size: 12.5px; border-radius: 7px; color: var(--text2); }
+.seg button.on { background: var(--panel); color: var(--text); box-shadow: var(--shadow); }
+.log { background: var(--bg2); border: 1px solid var(--line); border-radius: 12px; height: 560px; overflow: auto; font-family: var(--mono); font-size: 12.5px; }
+.log .r { display: grid; grid-template-columns: 150px 62px 54px 1fr; gap: 10px; padding: 5px 12px; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
+.log .r:hover { background: var(--panel); }
+.log .t { color: var(--text3); } .log .run { color: var(--text3); }
+.lv { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; padding: 1px 6px; border-radius: 5px; height: fit-content; text-align: center; }
+.lv.info { color: var(--info); background: color-mix(in srgb, var(--info) 12%, transparent); }
+.lv.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
+.lv.error { color: var(--crit); background: color-mix(in srgb, var(--crit) 14%, transparent); }
+.lv.debug { color: var(--text3); background: var(--panel2); }
+.log .m { white-space: pre-wrap; word-break: break-word; }
+.log .r.error .m { color: color-mix(in srgb, var(--crit) 70%, var(--text)); }
+
+/* report */
+.segbar { display: flex; height: 14px; border-radius: 4px; overflow: hidden; gap: 2px; background: var(--panel); }
+.segbar > i { display: block; height: 100%; min-width: 3px; }
+.segbar > i:first-child { border-radius: 4px 0 0 4px; } .segbar > i:last-child { border-radius: 0 4px 4px 0; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 12px; font-size: 13px; color: var(--text2); }
+.legend span { display: inline-flex; align-items: center; gap: 7px; } .legend i { width: 10px; height: 10px; border-radius: 3px; }
+.legend b { color: var(--text); font-variant-numeric: tabular-nums; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th { text-align: left; font-size: 11.5px; font-weight: 650; color: var(--text3); text-transform: uppercase; letter-spacing: .04em; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+td { padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr:last-child td { border-bottom: none; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; overflow: visible; }
+.chart .bar { fill: var(--bar); } .chart .bar:hover, .chart g.on .bar { filter: brightness(1.2); }
+.chart .axis { fill: var(--text3); font-size: 11px; }
+.chart .grid { stroke: var(--line); stroke-width: 1; }
+.tip { position: absolute; pointer-events: none; background: var(--panel); border: 1px solid var(--line2); border-radius: 10px; padding: 8px 10px;
+       font-size: 12px; box-shadow: 0 8px 24px rgb(0 0 0 / .3); white-space: nowrap; display: none; z-index: 5; }
+.tip b { display: block; margin-bottom: 2px; }
+.split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+
+/* modal */
+.overlay { position: fixed; inset: 0; background: rgb(5 7 12 / .6); backdrop-filter: blur(4px); display: none; place-items: center; z-index: 50; padding: 20px; }
+.overlay.open { display: grid; }
+.modal { background: var(--panel); border: 1px solid var(--line2); border-radius: 18px; width: min(680px, 100%); max-height: 90vh; overflow: auto;
+         box-shadow: 0 30px 80px rgb(0 0 0 / .5); }
+.modal .mh { padding: 22px 24px 0; display: flex; align-items: flex-start; gap: 12px; }
+.modal .mh h2 { margin: 0; font-size: 19px; letter-spacing: -.01em; }
+.modal .mh p { margin: 4px 0 0; color: var(--text3); font-size: 13px; }
+.modal .mb { padding: 18px 24px; }
+.modal .mf { padding: 14px 24px 22px; display: flex; gap: 10px; justify-content: flex-end; align-items: center; }
+.dotsnav { display: flex; gap: 6px; margin-right: auto; } .dotsnav i { width: 22px; height: 4px; border-radius: 4px; background: var(--line2); }
+.dotsnav i.on { background: var(--accent); }
+
+/* welcome */
+.welcome { max-width: 760px; margin: 8vh auto; text-align: center; }
+.welcome h1 { font-size: 30px; letter-spacing: -.02em; margin: 18px 0 8px; }
+.welcome p { color: var(--text2); margin: 0 auto 26px; max-width: 520px; }
+.welcome .dests { text-align: left; }
+
+#toasts { position: fixed; bottom: 22px; right: 22px; display: grid; gap: 8px; z-index: 60; }
+.toast { background: var(--panel); border: 1px solid var(--line2); border-left: 3px solid var(--accent); border-radius: 10px; padding: 11px 14px;
+         box-shadow: 0 12px 30px rgb(0 0 0 / .35); font-size: 13.5px; max-width: 380px; animation: tin .2s ease-out; }
+.toast.err { border-left-color: var(--crit); } .toast.ok { border-left-color: var(--good); }
+@keyframes tin { from { transform: translateY(8px); opacity: 0; } }
+.hidden { display: none !important; }
+
+@media (max-width: 1100px) { .kpis { grid-template-columns: repeat(3, 1fr); } }
+@media (max-width: 900px) {
+  .app { grid-template-columns: 1fr; } aside { position: static; height: auto; }
+  .grid2, .dests, .scopes, .hero, .split, .grid3 { grid-template-columns: 1fr; } .hero { justify-items: center; }
+  .wrap { padding: 18px; } .log .r { grid-template-columns: 1fr; gap: 2px; }
+}
 </style>
 </head>
 <body>
-<div class="wrap">
-  <header>
-    <div>
-      <h1>Immich → Google Photos</h1>
-      <p>Each migration has its own Immich account, Google account, options and progress.</p>
-    </div>
-  </header>
+<!-- original icon set -->
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <linearGradient id="gImm" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff8a5b"/><stop offset="1" stop-color="#ff5e8a"/></linearGradient>
+    <linearGradient id="gGp" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3fc3a4"/><stop offset="1" stop-color="#3a86ff"/></linearGradient>
+    <linearGradient id="gNc" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4c8dff"/><stop offset="1" stop-color="#1f4fd1"/></linearGradient>
+    <symbol id="d-immich" viewBox="0 0 48 48"><rect width="48" height="48" rx="13" fill="url(#gImm)"/>
+      <rect x="12" y="15" width="22" height="18" rx="4" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="2.4"/>
+      <rect x="15" y="12" width="22" height="18" rx="4" fill="#fff" fill-opacity=".18" stroke="#fff" stroke-width="2.4"/>
+      <circle cx="21" cy="18.5" r="2.3" fill="#fff"/><path d="M15.5 28l6-6 4 4 3-3 7.5 7" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/></symbol>
+    <symbol id="d-google" viewBox="0 0 48 48"><rect width="48" height="48" rx="13" fill="url(#gGp)"/>
+      <rect x="12" y="13" width="24" height="22" rx="5" fill="#fff" fill-opacity=".16" stroke="#fff" stroke-width="2.4"/>
+      <circle cx="19.5" cy="20" r="2.6" fill="#fff"/><path d="M12.5 31l7.5-7.5 5 5 3.5-3.5 7.5 7.5" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/>
+      <path d="M33 9.5v5M30.5 12h5" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></symbol>
+    <symbol id="d-nextcloud" viewBox="0 0 48 48"><rect width="48" height="48" rx="13" fill="url(#gNc)"/>
+      <path d="M16 33h17a7 7 0 0 0 .8-13.95A9.5 9.5 0 0 0 15.6 21.1 6 6 0 0 0 16 33z" fill="#fff" fill-opacity=".18" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/>
+      <path d="M24 30v-8m-3.5 3.5L24 22l3.5 3.5" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-flask" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6L4.5 18.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3"/><path d="M7 15h10"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+    <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="19" cy="12" r="1.4" fill="currentColor"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3l9.5 17h-19z"/><path d="M12 10v4M12 17.5v.01"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="M3.5 17l5.5-5 4 4 3-3 4.5 4.5"/></symbol>
+    <symbol id="i-video" viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="3"/><path d="M16 10.5l5-3v9l-5-3"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 20h14"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.5-4.5M4 4v4h4M4 13a8 8 0 0 0 14.5 4.5M20 20v-4h-4"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-5-5l5 5-5 5"/></symbol>
+    <symbol id="i-loader" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></symbol>
+  </defs>
+</svg>
 
-  <!-- Global settings -->
-  <details class="settings card" id="settingsBox">
-    <summary>Settings <span id="settingsPill" class="pill">–</span></summary>
-    <div class="two">
-      <div>
-        <h2 style="margin-top:8px">App access</h2>
-        <label>Public URL (address you open this app at)</label>
-        <input type="text" id="publicUrl" placeholder="Auto-detect from browser">
-        <div class="muted" id="publicUrlHint" style="margin-top:4px"></div>
-        <label>App password <span class="muted">(min 8 chars · any username)</span></label>
-        <input type="password" id="newPassword" placeholder="Set a password" autocomplete="new-password">
-        <div class="muted" id="pwHint" style="margin-top:4px"></div>
-        <div class="row">
-          <button class="primary" onclick="saveSettings()">Save</button>
-          <button class="danger" id="btnRemovePw" onclick="removePassword()" style="display:none">Remove password</button>
-          <span id="pwStatus" class="pill">–</span>
+<div class="app">
+  <aside>
+    <div class="brand"><div class="logo"><svg class="i" style="width:18px;height:18px"><use href="#i-arrow"/></svg></div>
+      <div>Immich Migrator<small>Immich → Google Photos · Nextcloud</small></div></div>
+    <div class="side-label">Migrations</div>
+    <div class="jobs" id="jobList"></div>
+    <div class="side-foot">
+      <button class="primary full" onclick="openWizard()"><svg class="i"><use href="#i-plus"/></svg>New migration</button>
+      <button class="ghost full" onclick="openSettings()"><svg class="i"><use href="#i-gear"/></svg>Settings <span id="setWarn" class="pill warn plain hidden" style="margin-left:auto">!</span></button>
+    </div>
+  </aside>
+
+  <main>
+    <!-- welcome -->
+    <div class="wrap hidden" id="welcome">
+      <div class="welcome">
+        <div class="row" style="justify-content:center; gap:14px">
+          <svg style="width:64px;height:64px"><use href="#d-immich"/></svg>
+          <svg class="i" style="width:28px;height:28px;color:var(--text3)"><use href="#i-arrow"/></svg>
+          <svg style="width:64px;height:64px"><use href="#d-google"/></svg>
+          <svg style="width:64px;height:64px"><use href="#d-nextcloud"/></svg>
+        </div>
+        <h1>Move your Immich library anywhere</h1>
+        <p>Copy every photo and video – with albums and original dates – to Google Photos or your own Nextcloud. Resumable, de-duplicated, fully logged.</p>
+        <div class="dests">
+          <button class="dest big" onclick="openWizard('google')"><svg class="dicon"><use href="#d-google"/></svg><div><b>Google Photos</b><span>Upload to a Google account, recreate albums</span></div></button>
+          <button class="dest big" onclick="openWizard('nextcloud')"><svg class="dicon"><use href="#d-nextcloud"/></svg><div><b>Nextcloud</b><span>Dated folders via WebDAV, works with Memories</span></div></button>
         </div>
       </div>
-      <div>
-        <h2 style="margin-top:8px">Google OAuth client</h2>
-        <p class="muted" style="margin:0 0 6px">One client is shared by all migrations – each migration signs in to its own Google account.
-          Create a <b>Web application</b> client and add this authorized redirect URI:</p>
-        <code id="redirectUri"></code>
-        <div class="row">
-          <input type="file" id="secretFile" accept=".json" style="display:none" onchange="uploadSecret(this)">
-          <button onclick="secretFile.click()">Upload client JSON</button>
-          <span id="secretStatus" class="pill">Missing</span>
-        </div>
-      </div>
     </div>
-  </details>
 
-  <!-- Job tabs -->
-  <div class="tabs" id="tabs"></div>
-
-  <!-- Empty state -->
-  <div class="card empty" id="emptyState" style="display:none">
-    <h2>No migrations yet</h2>
-    <p class="muted">Create one per Immich user, Google account, or set of albums.</p>
-    <button class="primary" onclick="openNewJob()">+ New migration</button>
-  </div>
-
-  <!-- Job panel -->
-  <div id="jobPanel" style="display:none">
-    <div class="jobhead">
-      <input type="text" id="jobName" onchange="renameJob()" title="Click to rename">
-      <span id="phase" class="pill">idle</span>
-      <span style="flex:1"></span>
-      <button class="danger ghost" id="btnDelete" onclick="deleteJob()">Delete migration</button>
-    </div>
-    <div class="grid">
-      <!-- Immich -->
-      <section class="card">
-        <h2><span class="step" id="s1">1</span> Immich source</h2>
-        <label>Server URL</label>
-        <input type="text" id="immichUrl" placeholder="https://immich.example.com">
-        <label>API key <span id="keyHint" class="muted"></span></label>
-        <input type="password" id="immichKey" placeholder="Paste a key (one per Immich user)">
-        <label class="check"><input type="checkbox" id="verifyTls" checked> Verify TLS certificate</label>
-        <div class="row">
-          <button class="primary" onclick="saveImmich()">Save &amp; test</button>
-          <span id="immichStatus" class="pill">Not tested</span>
-        </div>
-      </section>
-
-      <!-- Google -->
-      <section class="card">
-        <h2><span class="step" id="s2">2</span> Google Photos destination</h2>
-        <div id="gNeedsClient" class="muted" style="display:none">Upload the Google OAuth client JSON in <a href="#" onclick="settingsBox.open=true;return false">Settings</a> first.</div>
-        <div id="gAccount" style="display:none">
-          <div class="muted">Uploading to</div>
-          <div style="font-size:16px; font-weight:600" id="gEmail"></div>
-        </div>
-        <div id="gPaste" style="display:none; margin-top:12px">
-          <p class="muted" style="margin:0 0 6px">
-            On a plain-http IP address Google can't send you back here. <b>1.</b> Click Connect (new tab) and sign in.
-            <b>2.</b> Copy the whole address bar from the "can't reach localhost" page. <b>3.</b> Paste it here.</p>
-          <div class="row" style="margin-top:6px">
-            <input type="text" id="pasteUrl" placeholder="http://localhost:8080/oauth/callback?state=…&code=…" style="flex:1">
-            <button class="primary" onclick="completeGoogle()">Finish</button>
+    <!-- job -->
+    <div class="wrap hidden" id="jobView">
+      <div class="head">
+        <div class="titles">
+          <input class="name-input" id="jobName" onchange="renameJob()" title="Click to rename">
+          <div class="flow">
+            <span class="chip"><svg class="dicon"><use href="#d-immich"/></svg><span id="srcLabel">Immich</span></span>
+            <svg class="i" style="color:var(--text3)"><use href="#i-arrow"/></svg>
+            <span class="chip"><svg class="dicon"><use id="destIconUse" href="#d-google"/></svg><span id="destLabel"></span></span>
+            <span id="phasePill" class="pill">idle</span>
           </div>
         </div>
-        <div class="row">
-          <a class="btn primary" id="gConnect" href="#">Connect Google account</a>
-          <button class="danger" id="gDisconnect" onclick="disconnectGoogle()" style="display:none">Disconnect</button>
-          <span id="gStatus" class="pill">Not connected</span>
+        <div class="actions">
+          <button id="btnDry" onclick="start(true)" title="Preview what would happen - uploads nothing"><svg class="i"><use href="#i-flask"/></svg>Dry run</button>
+          <button class="primary" id="btnStart" onclick="start(false)"><svg class="i"><use href="#i-play"/></svg><span id="startLabel">Start migration</span></button>
+          <button class="danger hidden" id="btnStop" onclick="stop()"><svg class="i"><use href="#i-stop"/></svg>Stop</button>
+          <div class="menu">
+            <button class="ghost" onclick="toggleMenu(event)" title="More"><svg class="i"><use href="#i-dots"/></svg></button>
+            <div class="menu-pop" id="moreMenu">
+              <button onclick="resetState()"><svg class="i"><use href="#i-undo"/></svg>Reset progress</button>
+              <button class="danger" onclick="deleteJob()"><svg class="i"><use href="#i-trash"/></svg>Delete migration</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="tabs">
+        <button class="tab" data-tab="overview" onclick="showTab('overview')">Overview</button>
+        <button class="tab" data-tab="setup" onclick="showTab('setup')">Setup</button>
+        <button class="tab" data-tab="activity" onclick="showTab('activity')">Activity <span class="count hidden" id="errBadge"></span></button>
+        <button class="tab" data-tab="report" onclick="showTab('report')">Report</button>
+      </div>
+
+      <!-- OVERVIEW -->
+      <section id="tab-overview" class="stack">
+        <div id="readiness"></div>
+        <div class="card">
+          <div class="hero">
+            <div class="ring">
+              <svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="52" stroke="var(--line)" stroke-width="10" fill="none"/>
+                <circle id="ringFg" cx="60" cy="60" r="52" stroke="url(#gRing)" stroke-width="10" fill="none" stroke-linecap="round" stroke-dasharray="326.7" stroke-dashoffset="326.7" style="transition: stroke-dashoffset .6s"/>
+                <defs><linearGradient id="gRing"><stop offset="0" stop-color="#5b6cff"/><stop offset="1" stop-color="#8a5bff"/></linearGradient></defs></svg>
+              <div class="c"><div><b id="pct">0%</b><span id="pctSub">not started</span></div></div>
+            </div>
+            <div>
+              <div class="stage" id="stageTitle">Ready</div>
+              <div class="stage-sub" id="stageSub"></div>
+              <div class="steps" id="stepper"></div>
+              <div class="metrics" id="metrics"></div>
+            </div>
+          </div>
+        </div>
+        <div class="kpis" id="kpis"></div>
+        <div id="lastError"></div>
+        <div class="grid2">
+          <div class="card">
+            <h3>Working on now <span class="pill plain" id="wCount" style="margin-left:auto">0 active</span></h3>
+            <p class="sub">Each parallel upload slot and what it's doing.</p>
+            <div class="workers" id="workers"></div>
+          </div>
+          <div class="card">
+            <h3>Recent activity <button class="sm ghost" style="margin-left:auto" onclick="showTab('activity')">Full log →</button></h3>
+            <p class="sub">Key events from the current or last run.</p>
+            <div class="feed" id="feed"></div>
+          </div>
         </div>
       </section>
 
-      <!-- Options -->
-      <section class="card wide">
-        <h2><span class="step" id="s3">3</span> What to upload
-          <span style="flex:1"></span>
-          <span class="muted" id="countStatus" style="font-weight:400"></span>
-          <button class="ghost" id="btnRecount" onclick="recount()" title="Re-count Immich library">↻ Count</button></h2>
-        <div class="summary" id="countSummary"></div>
-        <div class="scopes">
-          <label class="scope"><input type="radio" name="scope" value="all" onchange="scopeChanged()">
-            <div><b>All my photos</b><span>Your entire Immich library (albums optional)</span></div><em id="cAll">–</em></label>
-          <label class="scope"><input type="radio" name="scope" value="albums" onchange="scopeChanged()">
-            <div><b>Albums only</b><span>Selected albums, recreated with their photos</span></div><em id="cAlb">–</em></label>
-          <label class="scope"><input type="radio" name="scope" value="library" onchange="scopeChanged()">
-            <div><b>Only photos not in albums</b><span>Skips anything in an album · no albums created</span></div><em id="cLib">–</em></label>
+      <!-- SETUP -->
+      <section id="tab-setup" class="stack hidden">
+        <div class="grid2">
+          <div class="card">
+            <h3><svg style="width:26px;height:26px"><use href="#d-immich"/></svg> Source · Immich <span id="immichPill" class="pill" style="margin-left:auto">Not tested</span></h3>
+            <p class="sub">One API key per Immich user. Create it in Immich → Account Settings → API Keys.</p>
+            <label class="f">Server URL</label><input type="text" id="immichUrl" placeholder="https://immich.example.com">
+            <label class="f">API key <span id="keyHint" style="color:var(--text3); font-weight:400"></span></label>
+            <input type="password" id="immichKey" placeholder="Paste to set or replace" autocomplete="off">
+            <div class="row" style="margin-top:14px">
+              <label class="check"><input type="checkbox" id="verifyTls" checked> Verify TLS certificate</label><span class="spacer"></span>
+              <button class="primary" onclick="saveImmich()">Save &amp; test</button>
+            </div>
+          </div>
+          <div class="card">
+            <h3>Destination <span id="destPill" class="pill" style="margin-left:auto">Not connected</span></h3>
+            <p class="sub" id="destLock">Pick where your photos go.</p>
+            <div class="dests" id="destPick">
+              <button class="dest" data-dest="google" onclick="setDest('google')"><span class="tick"><svg class="i" style="width:12px;height:12px"><use href="#i-check"/></svg></span>
+                <svg class="dicon"><use href="#d-google"/></svg><div><b>Google Photos</b><span>Google account</span></div></button>
+              <button class="dest" data-dest="nextcloud" onclick="setDest('nextcloud')"><span class="tick"><svg class="i" style="width:12px;height:12px"><use href="#i-check"/></svg></span>
+                <svg class="dicon"><use href="#d-nextcloud"/></svg><div><b>Nextcloud</b><span>WebDAV · Memories</span></div></button>
+            </div>
+            <!-- google -->
+            <div id="gBox" class="hidden" style="margin-top:16px">
+              <div id="gNeedsClient" class="callout warn hidden"><svg class="i"><use href="#i-alert"/></svg><div><b>Google OAuth client needed</b>
+                Upload it once in <a href="#" onclick="openSettings();return false">Settings</a> – all Google migrations share it.</div></div>
+              <div id="gAccount" class="hidden"><div class="hint" style="margin:0">Uploading to</div><div style="font-size:16px; font-weight:650" id="gEmail"></div></div>
+              <div id="gPaste" class="hidden" style="margin-top:12px">
+                <ol class="steps-mini"><li>Click <b>Connect</b> – a new tab opens Google sign-in.</li>
+                  <li>It ends on a "can't reach localhost" page. Copy the <b>whole address bar</b>.</li><li>Paste it below and click Finish.</li></ol>
+                <div class="row"><input type="text" id="pasteUrl" placeholder="http://localhost:8080/oauth/callback?state=…" style="flex:1"><button class="primary" onclick="completeGoogle()">Finish</button></div>
+              </div>
+              <div class="row" style="margin-top:14px">
+                <a class="btn primary" id="gConnect" href="#">Connect Google account</a>
+                <button class="danger hidden" id="gDisconnect" onclick="disconnectGoogle()">Disconnect</button>
+              </div>
+            </div>
+            <!-- nextcloud -->
+            <div id="ncBox" class="hidden">
+              <label class="f">Nextcloud URL</label><input type="text" id="ncUrl" placeholder="https://cloud.example.com">
+              <div class="grid2" style="gap:12px">
+                <div><label class="f">Username</label><input type="text" id="ncUser" autocomplete="off"></div>
+                <div><label class="f">App password <span id="ncPassHint" style="color:var(--text3); font-weight:400"></span></label><input type="password" id="ncPass" autocomplete="new-password" placeholder="Paste to set or replace"></div>
+              </div>
+              <div class="hint">Create one in Nextcloud → Personal settings → Security → <b>Create new app password</b>.</div>
+              <div class="grid2" style="gap:12px">
+                <div><label class="f">Folder</label><input type="text" id="ncFolder" placeholder="Photos"></div>
+                <div><label class="f">Organize by</label><select id="ncLayout"></select></div>
+              </div>
+              <div class="hint" id="ncExample"></div>
+              <div class="row" style="margin-top:14px">
+                <label class="check"><input type="checkbox" id="ncTls" checked> Verify TLS</label><span class="spacer"></span>
+                <button class="primary" onclick="saveNextcloud()">Save &amp; test</button>
+              </div>
+            </div>
+          </div>
         </div>
-        <div class="row" id="albumRow" style="margin-top:12px">
-          <button onclick="toggleAlbums()">Choose albums…</button>
-          <span class="muted" id="albumSummary">All albums</span>
+
+        <div class="card">
+          <h3>What to upload <span class="spacer"></span><span class="hint" id="countStatus" style="margin:0; font-weight:400"></span>
+            <button class="sm ghost" id="btnRecount" onclick="recount()"><svg class="i"><use href="#i-refresh"/></svg>Count</button></h3>
+          <p class="sub">Counts come straight from your Immich library.</p>
+          <div class="summary" id="countSummary"></div>
+          <div class="scopes">
+            <label class="scope"><input type="radio" name="scope" value="all" onchange="scopeChanged()"><div><b>All my photos</b><span>Entire library (albums optional)</span></div><em id="cAll">–</em></label>
+            <label class="scope"><input type="radio" name="scope" value="albums" onchange="scopeChanged()"><div><b>Albums only</b><span>Selected albums with their photos</span></div><em id="cAlb">–</em></label>
+            <label class="scope"><input type="radio" name="scope" value="library" onchange="scopeChanged()"><div><b>Only photos not in albums</b><span>Skips anything in an album</span></div><em id="cLib">–</em></label>
+          </div>
+          <div class="row" id="albumRow" style="margin-top:14px"><button class="sm" onclick="toggleAlbums()">Choose albums…</button><span class="hint" style="margin:0" id="albumSummary">All albums</span></div>
+          <div class="albums hidden" id="albumList"></div>
+          <div class="row" style="margin-top:16px; gap:22px">
+            <label class="check"><input type="checkbox" id="optArchived" onchange="renderCounts()"> Include archived <span class="hint" style="margin:0" id="cArch"></span></label>
+            <label class="check" id="recreateWrap"><input type="checkbox" id="optAlbums" checked onchange="scopeChanged()"> <span id="recreateLabel">Recreate albums</span></label>
+            <span class="spacer"></span>
+            <label class="check">Parallel uploads <input type="number" id="optWorkers" value="4" min="1" max="16" style="width:72px"></label>
+          </div>
+          <div class="hint" style="margin-top:14px">Splitting into separate runs (e.g. library first, albums later)? Keep them in <b>this same migration</b> – it remembers what's uploaded, so nothing goes twice.</div>
         </div>
-        <div class="albums" id="albumList" style="display:none"></div>
-        <div class="row" style="margin-top:10px; gap:18px">
-          <label class="check" style="margin:0"><input type="checkbox" id="optArchived" onchange="renderCounts()"> Include archived <span class="muted" id="cArch"></span></label>
-          <label class="check" style="margin:0" id="recreateWrap"><input type="checkbox" id="optAlbums" checked onchange="scopeChanged()"> Recreate albums in Google Photos</label>
-          <span style="flex:1"></span>
-          <label style="margin:0">Parallel uploads</label>
-          <input type="number" id="optWorkers" value="4" min="1" max="16" style="width:70px">
-        </div>
-        <p class="muted" style="margin:12px 0 0">Doing the library and albums as separate runs? Keep them in <b>this same migration</b> –
-          it remembers what's already uploaded, so a photo that's in both is only uploaded once.</p>
       </section>
 
-      <!-- Progress -->
-      <section class="card wide">
-        <h2><span class="step" id="s4">4</span> Run</h2>
-        <div class="row" style="margin-top:0">
-          <button class="primary" id="btnStart" onclick="start(false)">Start migration</button>
-          <button id="btnDry" onclick="start(true)">Dry run</button>
-          <button class="danger" id="btnStop" onclick="stop()" disabled>Stop</button>
-          <span style="flex:1"></span>
-          <button class="danger" id="btnReset" onclick="resetState()">Reset progress</button>
-        </div>
-        <div id="message" class="muted" style="margin-top:10px"></div>
-        <div class="bar"><div id="barFill"></div></div>
-        <div class="row" style="margin-top:0; justify-content:space-between">
-          <span id="progressText" class="muted"></span>
-          <span id="rateText" class="muted"></span>
-        </div>
-        <div class="current" id="current"></div>
-        <div class="stats">
-          <div class="stat"><b id="stScope">0</b><span>In scope</span></div>
-          <div class="stat"><b id="stDone">0</b><span>Uploaded</span></div>
-          <div class="stat"><b id="stDup">0</b><span>Duplicates</span></div>
-          <div class="stat"><b id="stSkip">0</b><span>Skipped</span></div>
-          <div class="stat"><b id="stErr">0</b><span>Errors</span></div>
-          <div class="stat"><b id="stAlb">–</b><span>Albums</span></div>
+      <!-- ACTIVITY -->
+      <section id="tab-activity" class="hidden">
+        <div class="toolbar">
+          <div class="seg" id="lvSeg">
+            <button data-lv="error">Errors</button><button data-lv="warn">Warnings</button><button data-lv="info">Info</button><button data-lv="debug">Per-file</button>
+          </div>
+          <select id="runSel" style="width:auto" onchange="reloadLog()"></select>
+          <input type="search" id="logQ" placeholder="Search file or message…" style="width:240px" oninput="debounceLog()">
+          <span class="spacer"></span>
+          <label class="check"><input type="checkbox" id="follow" checked> Follow live</label>
+          <a class="btn sm" id="dlLog" href="#"><svg class="i"><use href="#i-download"/></svg>Download log</a>
         </div>
         <div class="log" id="log"></div>
-        <details class="errs" id="errDetails" ontoggle="if(this.open) loadErrors()">
-          <summary>Errors &amp; skipped files</summary>
-          <table id="errTable"></table>
-        </details>
+        <div class="hint" id="logInfo"></div>
+      </section>
+
+      <!-- REPORT -->
+      <section id="tab-report" class="stack hidden">
+        <div class="row"><span class="hint" style="margin:0" id="repWhen"></span><span class="spacer"></span>
+          <button class="sm" onclick="loadReport()"><svg class="i"><use href="#i-refresh"/></svg>Refresh</button>
+          <a class="btn sm" id="dlCsv" href="#"><svg class="i"><use href="#i-download"/></svg>All files (CSV)</a>
+          <a class="btn sm" id="dlErrCsv" href="#"><svg class="i"><use href="#i-download"/></svg>Problems (CSV)</a></div>
+        <div class="card"><h3>Outcome</h3><p class="sub" id="outcomeSub"></p><div class="segbar" id="segbar"></div><div class="legend" id="segLegend"></div></div>
+        <div class="grid2">
+          <div class="card"><h3>By year taken</h3><p class="sub">Files migrated (uploaded + already there) per year.</p>
+            <div class="chart" id="yearChart"></div></div>
+          <div class="card"><h3>Photos vs videos</h3><p class="sub">Migrated so far.</p><div class="split" id="typeSplit"></div>
+            <h3 style="margin-top:20px">Albums</h3><div class="summary" id="albumStats" style="margin:6px 0 0"></div></div>
+        </div>
+        <div class="card"><h3>Problems</h3><p class="sub">Errors and skipped files, grouped by cause.</p><div id="errGroups"></div></div>
+        <div class="card"><h3>Run history</h3><p class="sub">Every run of this migration.</p><div style="overflow:auto"><table id="runsTable"></table></div></div>
+        <div class="card"><h3>Largest files uploaded</h3><div style="overflow:auto"><table id="largest"></table></div></div>
       </section>
     </div>
+  </main>
+</div>
+
+<!-- new migration wizard -->
+<div class="overlay" id="wizard">
+  <div class="modal">
+    <div class="mh"><div style="flex:1"><h2 id="wzTitle">Where should your photos go?</h2><p id="wzSub">Pick a destination. You can run as many migrations as you like.</p></div>
+      <button class="ghost" onclick="closeOverlay('wizard')"><svg class="i"><use href="#i-x"/></svg></button></div>
+    <div class="mb">
+      <div id="wz1" class="dests">
+        <button class="dest big" data-wz="google" onclick="wzPick('google')"><span class="tick"><svg class="i" style="width:12px;height:12px"><use href="#i-check"/></svg></span>
+          <svg class="dicon"><use href="#d-google"/></svg><div><b>Google Photos</b><span>Upload to a Google account.<br>Albums recreated.</span></div></button>
+        <button class="dest big" data-wz="nextcloud" onclick="wzPick('nextcloud')"><span class="tick"><svg class="i" style="width:12px;height:12px"><use href="#i-check"/></svg></span>
+          <svg class="dicon"><use href="#d-nextcloud"/></svg><div><b>Nextcloud</b><span>Year/month folders, original dates.<br>Photos albums optional.</span></div></button>
+      </div>
+      <div id="wz2" class="hidden">
+        <label class="f">Name</label><input type="text" id="wzName" placeholder="e.g. Andy → Nextcloud">
+        <label class="f">Immich source</label><select id="wzCopy"></select>
+        <div class="hint">Reusing copies the Immich URL and API key from another migration.</div>
+      </div>
+    </div>
+    <div class="mf"><div class="dotsnav"><i id="wzD1" class="on"></i><i id="wzD2"></i></div>
+      <button id="wzBack" class="hidden" onclick="wzStep(1)">Back</button>
+      <button class="primary" id="wzNext" onclick="wzNext()" disabled>Continue</button></div>
   </div>
 </div>
 
-<!-- New migration dialog -->
-<dialog id="newJobDlg">
-  <h2 style="margin:0 0 6px; font-size:16px">New migration</h2>
-  <label>Name</label>
-  <input type="text" id="newJobName" placeholder="e.g. Andy → personal Google">
-  <label>Immich connection</label>
-  <select id="newJobCopy"></select>
-  <div class="row" style="justify-content:flex-end">
-    <button onclick="newJobDlg.close()">Cancel</button>
-    <button class="primary" onclick="createJob()">Create</button>
+<!-- settings -->
+<div class="overlay" id="settings">
+  <div class="modal">
+    <div class="mh"><div style="flex:1"><h2>Settings</h2><p>Shared by all migrations.</p></div>
+      <button class="ghost" onclick="closeOverlay('settings')"><svg class="i"><use href="#i-x"/></svg></button></div>
+    <div class="mb">
+      <h3 style="margin:0">App access <span id="pwStatus" class="pill" style="margin-left:8px"></span></h3>
+      <label class="f">Public URL</label><input type="text" id="publicUrl" placeholder="Auto-detect">
+      <div class="hint" id="publicUrlHint"></div>
+      <label class="f">App password <span style="color:var(--text3); font-weight:400">(min 8 chars · any username)</span></label>
+      <input type="password" id="newPassword" autocomplete="new-password">
+      <div class="hint" id="pwHint"></div>
+      <div class="row" style="margin-top:12px"><button class="primary" onclick="saveSettings()">Save</button>
+        <button class="danger hidden" id="btnRemovePw" onclick="removePassword()">Remove password</button></div>
+      <hr style="border:none; border-top:1px solid var(--line); margin:22px 0">
+      <h3 style="margin:0; display:flex; gap:8px; align-items:center"><svg style="width:22px;height:22px"><use href="#d-google"/></svg> Google OAuth client <span id="secretStatus" class="pill" style="margin-left:8px"></span></h3>
+      <p class="hint">Only needed for Google Photos migrations. Create a <b>Web application</b> client in Google Cloud with the Photos Library API enabled, and add this redirect URI:</p>
+      <div class="row"><code id="redirectUri" style="flex:1"></code><button class="sm" onclick="copy($('redirectUri').textContent)"><svg class="i"><use href="#i-copy"/></svg>Copy</button></div>
+      <div class="row" style="margin-top:12px"><input type="file" id="secretFile" accept=".json" class="hidden" onchange="uploadSecret(this)">
+        <button onclick="$('secretFile').click()">Upload client JSON</button></div>
+    </div>
   </div>
-</dialog>
-<div id="toast"></div>
+</div>
+<div id="toasts"></div>
 
 <script>
 const $ = id => document.getElementById(id);
-const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-let G = null;             // global state
-let current = null;       // selected job id
-let jobAlbums = {};       // jobId -> {loaded, selected:null|[ids]}
-let formJob = null;       // job whose values are in the form
-let curCounts = { status: 'none' };
-let autoCounted = {};
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const n = x => (x ?? 0).toLocaleString();
+const icon = (id, cls='i') => `<svg class="${cls}"><use href="#${id}"/></svg>`;
+const fmtBytes = b => { b = +b || 0; const u = ['B','KB','MB','GB','TB']; let i = 0; while (b >= 1024 && i < 4) { b /= 1024; i++; } return (i ? b.toFixed(b < 10 ? 1 : 0) : b) + ' ' + u[i]; };
+const fmtDur = s => { if (s == null || !isFinite(s)) return '–'; s = Math.round(s); const d = Math.floor(s/86400), h = Math.floor(s%86400/3600), m = Math.floor(s%3600/60);
+  return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : m ? `${m}m ${s%60}s` : `${s}s`; };
+const fmtTime = t => new Date(t * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false});
+const fmtDate = t => new Date(t * 1000).toLocaleString([], {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'});
+const DEST = { google: { name: 'Google Photos', icon: 'd-google' }, nextcloud: { name: 'Nextcloud', icon: 'd-nextcloud' } };
+const PHASE = { idle: ['Idle', ''], scanning: ['Scanning', 'run'], uploading: ['Uploading', 'run'], albums: ['Albums', 'run'], 'dry-run': ['Dry run', 'run'],
+  finished: ['Complete', 'ok'], stopped: ['Stopped', 'warn'], quota: ['Daily limit', 'warn'], error: ['Error', 'err'] };
+const C = { done: 'var(--good)', existing: 'var(--info)', dup: 'var(--neutral)', skipped: 'var(--warn)', error: 'var(--crit)', pending: 'var(--line2)' };
 
-function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show');
-  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 3200); }
+let G = null, J = null, current = null, tab = 'overview', formJob = null, curCounts = { status: 'none' }, autoCounted = {}, jobAlbums = {};
+
+function toast(msg, kind = '') { const t = document.createElement('div'); t.className = 'toast ' + kind; t.textContent = msg; $('toasts').append(t); setTimeout(() => t.remove(), 4200); }
 async function api(path, opts = {}) {
   const r = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts });
   const body = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(body.detail || r.statusText);
   return body;
 }
-const J = p => `/api/jobs/${current}${p}`;
-const fmtBytes = b => { const u = ['B','KB','MB','GB','TB']; let i = 0; while (b >= 1024 && i < 4) { b /= 1024; i++; } return b.toFixed(i ? 1 : 0) + ' ' + u[i]; };
-const fmtDur = s => { s = Math.round(s); const h = Math.floor(s/3600), m = Math.floor(s%3600/60); return h ? `${h}h ${m}m` : m ? `${m}m ${s%60}s` : `${s}s`; };
-function setPill(id, cls, text) { const p = $(id); p.className = 'pill ' + (cls || ''); p.textContent = text; }
-const phaseCls = { finished: 'ok', uploading: 'ok', albums: 'ok', scanning: '', quota: 'warn', stopped: 'warn', error: 'err', 'dry-run': '' };
+const JP = p => `/api/jobs/${current}${p}`;
+function setPill(el, cls, text) { el = typeof el === 'string' ? $(el) : el; el.className = 'pill ' + (cls || ''); el.textContent = text; }
+function copy(t) { navigator.clipboard?.writeText(t).then(() => toast('Copied', 'ok')); }
+function closeOverlay(id) { $(id).classList.remove('open'); }
+document.addEventListener('keydown', e => { if (e.key === 'Escape') document.querySelectorAll('.overlay.open').forEach(o => o.classList.remove('open')); });
+document.addEventListener('click', () => $('moreMenu').classList.remove('open'));
+function toggleMenu(e) { e.stopPropagation(); $('moreMenu').classList.toggle('open'); }
 
-/* ---------------- settings ---------------- */
+/* ================= sidebar ================= */
+function renderSidebar() {
+  $('jobList').innerHTML = G.jobs.length ? G.jobs.map(j => {
+    const ph = PHASE[j.phase] || [j.phase, ''];
+    const pct = j.total ? Math.min(100, j.done / j.total * 100) : 0;
+    const status = j.running ? `${ph[0]} · ${pct.toFixed(0)}%` : j.total ? `${ph[0]} · ${n(j.done)}/${n(j.total)}` : (j.google_connected ? 'Ready' : 'Needs setup');
+    return `<button class="job ${j.id === current ? 'active' : ''}" onclick="selectJob('${j.id}')">
+      <svg class="dicon"><use href="#${DEST[j.dest]?.icon || 'd-google'}"/></svg>
+      <span class="meta"><b>${esc(j.name)}</b><span>${esc(status)}${j.errors ? ` · ${n(j.errors)} errors` : ''}</span>
+      ${j.total ? `<span class="minibar"><i style="width:${pct}%; ${j.phase === 'error' ? 'background:var(--crit)' : ''}"></i></span>` : ''}</span></button>`;
+  }).join('') : '<div class="hint" style="padding:6px 10px">No migrations yet.</div>';
+  const needGoogle = G.jobs.some(j => j.dest === 'google') && !G.google.client_secret;
+  $('setWarn').classList.toggle('hidden', !(needGoogle || !G.settings.password_set));
+}
+
+/* ================= wizard ================= */
+let wz = { dest: null, step: 1 };
+function openWizard(dest) {
+  wz = { dest: dest || null, step: 1 };
+  document.querySelectorAll('[data-wz]').forEach(b => b.classList.toggle('sel', b.dataset.wz === wz.dest));
+  $('wzCopy').innerHTML = '<option value="">Enter new Immich details</option>' + (G?.jobs || []).filter(j => j.immich_url)
+    .map(j => `<option value="${j.id}">Reuse from “${esc(j.name)}”</option>`).join('');
+  if ((G?.jobs || []).some(j => j.immich_url)) $('wzCopy').selectedIndex = 1;
+  wzStep(dest ? 2 : 1); $('wizard').classList.add('open');
+}
+function wzPick(d) { wz.dest = d; document.querySelectorAll('[data-wz]').forEach(b => b.classList.toggle('sel', b.dataset.wz === d)); $('wzNext').disabled = false; }
+function wzStep(s) {
+  wz.step = s;
+  $('wz1').classList.toggle('hidden', s !== 1); $('wz2').classList.toggle('hidden', s !== 2);
+  $('wzBack').classList.toggle('hidden', s !== 2); $('wzD2').classList.toggle('on', s === 2);
+  $('wzTitle').textContent = s === 1 ? 'Where should your photos go?' : `New ${DEST[wz.dest].name} migration`;
+  $('wzSub').textContent = s === 1 ? 'Pick a destination. You can run as many migrations as you like.' : 'Name it and choose the Immich account to copy from.';
+  $('wzNext').textContent = s === 1 ? 'Continue' : 'Create migration'; $('wzNext').disabled = !wz.dest;
+  if (s === 2) { $('wzName').placeholder = `e.g. My library → ${DEST[wz.dest].name}`; setTimeout(() => $('wzName').focus(), 50); }
+}
+async function wzNext() {
+  if (wz.step === 1) return wzStep(2);
+  try {
+    const r = await api('/api/jobs', { method: 'POST', body: JSON.stringify({ name: $('wzName').value || `${DEST[wz.dest].name} migration`, dest: wz.dest, copy_from: $('wzCopy').value || null }) });
+    closeOverlay('wizard'); $('wzName').value = ''; await refreshGlobal(); selectJob(r.id, 'setup'); toast('Migration created – finish the setup', 'ok');
+  } catch (e) { toast(e.message, 'err'); }
+}
+$('wzName').addEventListener('keydown', e => { if (e.key === 'Enter') wzNext(); });
+
+/* ================= settings ================= */
+function openSettings() { renderSettings(); $('settings').classList.add('open'); }
+function renderSettings() {
+  const s = G.settings, g = G.google;
+  if (document.activeElement !== $('publicUrl')) $('publicUrl').value = s.public_url;
+  $('publicUrl').disabled = s.public_url_locked;
+  $('publicUrlHint').textContent = s.public_url_locked ? 'Set by PUBLIC_URL environment variable' : s.public_url ? '' : 'Auto-detected: ' + g.app_url;
+  $('newPassword').disabled = s.password_locked;
+  $('newPassword').placeholder = s.password_set ? 'Enter a new password to change it' : 'Set a password';
+  $('pwHint').textContent = s.password_locked ? 'Set by APP_PASSWORD environment variable' : '';
+  $('btnRemovePw').classList.toggle('hidden', !(s.password_set && !s.password_locked));
+  setPill('pwStatus', s.password_set ? 'ok' : 'warn', s.password_set ? 'Protected' : 'No password');
+  $('redirectUri').textContent = g.redirect_uri;
+  setPill('secretStatus', g.client_secret === 'web' ? 'ok' : g.client_secret ? 'warn' : '', g.client_secret === 'web' ? 'Web client saved' : g.client_secret ? 'Wrong type – use Web application' : 'Not uploaded');
+}
 async function saveSettings() {
   const pw = $('newPassword').value;
-  try {
-    await api('/api/settings', { method: 'POST', body: JSON.stringify({ public_url: $('publicUrl').value, new_password: pw || undefined }) });
-    $('newPassword').value = '';
-    toast(pw ? 'Saved – your browser will now ask for the password' : 'Saved');
-    if (pw) setTimeout(() => location.reload(), 1200); else refresh();
-  } catch (e) { toast(e.message); }
+  try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ public_url: $('publicUrl').value, new_password: pw || undefined }) });
+    $('newPassword').value = ''; toast(pw ? 'Saved – your browser will ask for the password' : 'Saved', 'ok'); if (pw) setTimeout(() => location.reload(), 1200); else refreshGlobal();
+  } catch (e) { toast(e.message, 'err'); }
 }
 async function removePassword() {
   if (!confirm('Remove the app password? Anyone who can reach this URL could use it.')) return;
-  try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ remove_password: true }) }); refresh(); } catch (e) { toast(e.message); }
+  try { await api('/api/settings', { method: 'POST', body: JSON.stringify({ remove_password: true }) }); refreshGlobal(); } catch (e) { toast(e.message, 'err'); }
 }
 async function uploadSecret(input) {
   const fd = new FormData(); fd.append('file', input.files[0]);
-  const r = await fetch('/api/google/client-secret', { method: 'POST', body: fd });
-  const b = await r.json(); input.value = '';
-  if (!r.ok) return toast(b.detail);
-  toast('Client JSON saved'); refresh();
+  const r = await fetch('/api/google/client-secret', { method: 'POST', body: fd }); const b = await r.json(); input.value = '';
+  if (!r.ok) return toast(b.detail, 'err'); toast('Google client saved', 'ok'); refreshGlobal();
 }
 
-/* ---------------- jobs ---------------- */
-function openNewJob() {
-  const sel = $('newJobCopy');
-  sel.innerHTML = '<option value="">Enter new Immich details</option>' +
-    G.jobs.filter(j => j.immich_url).map(j => `<option value="${j.id}">Reuse from “${esc(j.name)}”</option>`).join('');
-  $('newJobName').value = '';
-  $('newJobDlg').showModal(); $('newJobName').focus();
+/* ================= job selection & tabs ================= */
+function selectJob(id, t) {
+  current = id; localStorage.setItem('i2g_job', id); formJob = null; J = null; logState.reset(); $('albumList').classList.add('hidden');
+  setPill('immichPill', '', 'Not tested');
+  renderSidebar(); showTab(t || (localStorage.getItem('i2g_tab') || 'overview')); refreshJob();
 }
-async function createJob() {
-  try {
-    const r = await api('/api/jobs', { method: 'POST', body: JSON.stringify({ name: $('newJobName').value, copy_from: $('newJobCopy').value || null }) });
-    $('newJobDlg').close(); select(r.id); await refresh();
-  } catch (e) { toast(e.message); }
+function showTab(t) {
+  tab = t; localStorage.setItem('i2g_tab', t);
+  document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
+  ['overview', 'setup', 'activity', 'report'].forEach(x => $('tab-' + x).classList.toggle('hidden', x !== t));
+  if (t === 'activity') reloadLog();
+  if (t === 'report') loadReport();
 }
-function select(id) {
-  current = id; localStorage.setItem('i2g_job', id); formJob = null;
-  $('albumList').style.display = 'none'; $('immichStatus').className = 'pill'; $('immichStatus').textContent = 'Not tested';
-  $('errDetails').open = false; lastLog = '';
-  renderTabs(); refreshJob();
-}
-async function renameJob() {
-  try { await api(J('/config'), { method: 'POST', body: JSON.stringify({ name: $('jobName').value }) }); refresh(); } catch (e) { toast(e.message); }
-}
+async function renameJob() { try { await api(JP('/config'), { method: 'POST', body: JSON.stringify({ name: $('jobName').value }) }); refreshGlobal(); } catch (e) { toast(e.message, 'err'); } }
 async function deleteJob() {
-  const j = G.jobs.find(x => x.id === current);
-  if (!confirm(`Delete “${j.name}”? This forgets its settings, Google sign-in and progress. Photos already in Google Photos stay there.`)) return;
-  try { await api(`/api/jobs/${current}`, { method: 'DELETE' }); current = null; localStorage.removeItem('i2g_job'); refresh(); } catch (e) { toast(e.message); }
+  if (!confirm(`Delete “${J.name}”? Its settings, sign-in, log and progress are removed. Files already uploaded stay where they are.`)) return;
+  try { await api(`/api/jobs/${current}`, { method: 'DELETE' }); current = null; localStorage.removeItem('i2g_job'); refreshGlobal(); } catch (e) { toast(e.message, 'err'); }
 }
-function renderTabs() {
-  if (!G) return;
-  $('tabs').innerHTML = G.jobs.map(j => {
-    const dot = j.running ? 'run' : j.phase === 'finished' ? 'ok' : ['quota','stopped'].includes(j.phase) ? 'warn' : j.phase === 'error' ? 'err' : '';
-    const pct = j.total ? ` · ${Math.min(100, j.done / j.total * 100).toFixed(0)}%` : '';
-    const sub = (j.google_email || (j.google_connected ? 'Google connected' : 'No Google account')) + pct;
-    return `<button class="tab ${j.id === current ? 'active' : ''}" onclick="select('${j.id}')">
-      <span class="dot ${dot}"></span><span class="t"><b>${esc(j.name)}</b><span>${esc(sub)}</span></span></button>`;
-  }).join('') + (G.jobs.length ? `<button onclick="openNewJob()">+ New migration</button>` : '');
+async function resetState() {
+  if (!confirm('Reset progress? The app forgets what it uploaded (and its log/history). Running again re-uploads everything – Nextcloud skips files that are already there, Google Photos does not.')) return;
+  try { await api(JP('/reset'), { method: 'POST' }); logState.reset(); refreshJob(); toast('Progress reset'); } catch (e) { toast(e.message, 'err'); }
 }
 
-/* ---------------- per-job actions ---------------- */
+/* ================= run control ================= */
+const scope = () => document.querySelector('input[name=scope]:checked')?.value || 'all';
+async function start(dry) {
+  const sc = scope(), cnt = scopeCount(sc);
+  const label = { all: 'all your photos', library: 'only photos not in albums', albums: 'albums only' }[sc];
+  if (sc === 'albums' && jobAlbums[current]?.selected?.length === 0) return toast('Select at least one album', 'err');
+  if (!dry && !confirm(`Upload ${label}${cnt ? ` (${cnt.approx ? 'up to ' : ''}${n(cnt.v)} items)` : ''} to ${J.dest_label}?`)) return;
+  const others = G.jobs.filter(x => x.running && x.id !== current && x.dest === 'google' && J.dest === 'google');
+  if (!dry && others.length && !confirm(`${others.length} other Google migration(s) are running and share the same daily quota. Start anyway?`)) return;
+  try {
+    await api(JP('/start'), { method: 'POST', body: JSON.stringify({ dry_run: dry, scope: sc, include_archived: $('optArchived').checked,
+      recreate_albums: sc !== 'library' && $('optAlbums').checked, album_ids: sc === 'library' ? null : (jobAlbums[current]?.selected ?? null),
+      workers: +$('optWorkers').value }) });
+    toast(dry ? 'Dry run started' : 'Migration started', 'ok'); logState.reset(); showTab('overview'); refreshJob();
+  } catch (e) { toast(e.message, 'err'); if (/connect|not set|immich/i.test(e.message)) showTab('setup'); }
+}
+async function stop() { await api(JP('/stop'), { method: 'POST' }); toast('Stopping after files in progress…'); }
+
+/* ================= setup: immich ================= */
 async function saveImmich() {
   try {
-    await api(J('/config'), { method: 'POST', body: JSON.stringify({ immich_url: $('immichUrl').value, immich_key: $('immichKey').value, verify_tls: $('verifyTls').checked }) });
-    $('immichKey').value = '';
-    const r = await api(J('/immich/test'), { method: 'POST' });
-    setPill('immichStatus', 'ok', 'Connected as ' + r.user);
-    recount();
-    delete jobAlbums[current]; $('albumList').style.display = 'none'; refresh();
-  } catch (e) { setPill('immichStatus', 'err', 'Failed'); toast(e.message); }
-}
-async function completeGoogle() {
-  try {
-    await api('/api/google/complete', { method: 'POST', body: JSON.stringify({ url: $('pasteUrl').value }) });
-    $('pasteUrl').value = ''; toast('Google Photos connected'); refresh();
-  } catch (e) { toast(e.message); }
-}
-async function disconnectGoogle() {
-  if (!confirm('Disconnect this Google account from this migration?')) return;
-  await api(J('/google/disconnect'), { method: 'POST' }); refresh();
+    await api(JP('/config'), { method: 'POST', body: JSON.stringify({ immich_url: $('immichUrl').value, immich_key: $('immichKey').value, verify_tls: $('verifyTls').checked }) });
+    $('immichKey').value = ''; setPill('immichPill', 'run', 'Testing…');
+    const r = await api(JP('/immich/test'), { method: 'POST' });
+    setPill('immichPill', 'ok', 'Connected · ' + r.user); delete jobAlbums[current]; recount(); refreshJob();
+  } catch (e) { setPill('immichPill', 'err', 'Failed'); toast(e.message, 'err'); }
 }
 
+/* ================= setup: destination ================= */
+async function setDest(d) {
+  if (d === J.dest) return;
+  try { await api(JP('/dest'), { method: 'POST', body: JSON.stringify({ dest: d }) }); refreshGlobal(); refreshJob(); } catch (e) { toast(e.message, 'err'); }
+}
+async function saveNextcloud() {
+  try {
+    setPill('destPill', 'run', 'Testing…');
+    const r = await api(JP('/nextcloud'), { method: 'POST', body: JSON.stringify({ url: $('ncUrl').value, user: $('ncUser').value, password: $('ncPass').value,
+      folder: $('ncFolder').value, layout: $('ncLayout').value, verify_tls: $('ncTls').checked }) });
+    $('ncPass').value = ''; $('destPill').textContent = ''; toast(`Connected to Nextcloud as ${r.user}`, 'ok'); refreshGlobal(); refreshJob();
+  } catch (e) { setPill('destPill', 'err', 'Failed'); setTimeout(() => { if ($('destPill').textContent === 'Failed') $('destPill').textContent = ''; }, 6000); toast(e.message, 'err'); }
+}
+async function completeGoogle() {
+  try { await api('/api/google/complete', { method: 'POST', body: JSON.stringify({ url: $('pasteUrl').value }) }); $('pasteUrl').value = ''; toast('Google Photos connected', 'ok'); refreshGlobal(); refreshJob(); }
+  catch (e) { toast(e.message, 'err'); }
+}
+async function disconnectGoogle() { if (!confirm('Disconnect this Google account from this migration?')) return; await api(JP('/google/disconnect'), { method: 'POST' }); refreshGlobal(); refreshJob(); }
+function ncExample() {
+  const f = ($('ncFolder').value || 'Photos').replace(/^\/+|\/+$/g, ''), l = $('ncLayout').value;
+  $('ncExample').innerHTML = 'Example: <code>' + esc(f + (l === 'flat' ? '' : l === 'year' ? '/2024' : '/2024/07') + '/IMG_1234.HEIC') + '</code>';
+}
+$('ncFolder').addEventListener('input', ncExample); $('ncLayout').addEventListener('change', ncExample);
+
+/* ================= setup: scope & counts ================= */
 async function toggleAlbums() {
   const box = $('albumList'), st = jobAlbums[current] ||= { loaded: false, selected: null };
-  if (st.loaded && box.dataset.job === current) { box.style.display = box.style.display === 'none' ? 'block' : 'none'; return; }
+  if (st.loaded && box.dataset.job === current) { box.classList.toggle('hidden'); return; }
   try {
-    const albums = curCounts.status === 'done' ? curCounts.albums : await api(J('/immich/albums'));
+    const albums = curCounts.status === 'done' ? curCounts.albums : await api(JP('/immich/albums'));
     const sel = st.selected ? new Set(st.selected) : null;
     box.innerHTML = `<label class="check"><input type="checkbox" id="albAll" onchange="toggleAll(this)"> <b>All albums</b></label>` +
-      albums.map(a => `<label class="check"><input type="checkbox" class="alb" value="${a.id}" ${!sel || sel.has(a.id) ? 'checked' : ''} onchange="albChanged()">
-        ${esc(a.name)}<span class="count">${a.count}</span></label>`).join('');
-    box.dataset.job = current; box.style.display = 'block'; st.loaded = true; albChanged();
-  } catch (e) { toast(e.message); }
+      albums.map(a => `<label class="check"><input type="checkbox" class="alb" value="${a.id}" ${!sel || sel.has(a.id) ? 'checked' : ''} onchange="albChanged()"> ${esc(a.name)}<span class="n">${n(a.count)}</span></label>`).join('');
+    box.dataset.job = current; box.classList.remove('hidden'); st.loaded = true; albChanged();
+  } catch (e) { toast(e.message, 'err'); }
 }
 function toggleAll(cb) { document.querySelectorAll('.alb').forEach(x => x.checked = cb.checked); albChanged(); }
 function albChanged() {
@@ -417,20 +781,16 @@ function albChanged() {
   $('albumSummary').textContent = jobAlbums[current].selected ? `${on.length} of ${all.length} albums` : 'All albums';
   renderCounts();
 }
-const scope = () => document.querySelector('input[name=scope]:checked')?.value || 'all';
 function scopeChanged() {
   const sc = scope();
-  $('albumRow').style.display = sc === 'library' ? 'none' : '';
-  if (sc === 'library') $('albumList').style.display = 'none';
-  $('recreateWrap').style.display = sc === 'library' ? 'none' : '';
+  $('recreateWrap').classList.toggle('hidden', sc === 'library');
   if (sc === 'albums') $('optAlbums').checked = true;
+  $('albumRow').classList.toggle('hidden', sc === 'library' || (sc === 'all' && !$('optAlbums').checked));
+  if (sc === 'library') $('albumList').classList.add('hidden');
   $('albumRow').querySelector('button').textContent = sc === 'albums' ? 'Choose albums…' : 'Choose albums to recreate…';
-  $('albumRow').style.display = sc === 'library' || (sc === 'all' && !$('optAlbums').checked) ? 'none' : '';
   renderCounts();
 }
-async function recount() {
-  try { await api(J('/count'), { method: 'POST' }); curCounts = { status: 'running' }; renderCounts(); } catch (e) { toast(e.message); }
-}
+async function recount() { try { await api(JP('/count'), { method: 'POST' }); curCounts = { status: 'running' }; renderCounts(); } catch (e) { toast(e.message, 'err'); } }
 function scopeCount(sc) {
   const c = curCounts, arch = $('optArchived').checked;
   if (c.status !== 'done') return null;
@@ -441,164 +801,309 @@ function scopeCount(sc) {
   const ids = new Set(sel), picked = c.albums.filter(a => ids.has(a.id));
   return { v: picked.reduce((t, a) => t + a.count, 0), approx: picked.length > 1 };
 }
-function serverCheck(c) {
-  if (c.server_total == null) return '';
-  const ours = c.library + c.archived, diff = Math.abs(c.server_total - ours);
-  const ok = diff <= Math.max(5, c.server_total * 0.01);
-  return `<span style="color:var(--${ok ? 'ok' : 'warn'})">Immich reports <b style="color:inherit">${n(c.server_images)}</b> photos · <b style="color:inherit">${n(c.server_videos)}</b> videos`
-    + (ok ? ' ✓ matches' : ` – app read ${n(ours)} (incl. archived); ${n(diff)} differ`) + '</span>';
-}
 function renderCounts() {
   const c = curCounts;
-  $('countStatus').textContent = c.status === 'running' ? 'Counting Immich library…' : c.status === 'error' ? 'Count failed: ' + c.error
-    : c.status === 'done' ? 'Counted ' + new Date(c.at * 1000).toLocaleString() : '';
+  $('countStatus').innerHTML = c.status === 'running' ? `${icon('i-loader', 'i spin')} Counting Immich library…` : c.status === 'error' ? 'Count failed: ' + esc(c.error)
+    : c.status === 'done' ? 'Counted ' + fmtDate(c.at) : '';
   $('btnRecount').disabled = c.status === 'running';
-  $('countSummary').innerHTML = c.status === 'done'
-    ? `<span><b>${n(c.library)}</b> items read by app</span><span><b>${n(c.photos)}</b> photos · <b>${n(c.videos)}</b> videos</span>
-       <span><b>${n(c.in_albums)}</b> in ${n(c.albums.length)} albums</span><span><b>${n(c.not_in_albums)}</b> not in any album</span>
-       <span><b>${n(c.archived)}</b> archived</span>${serverCheck(c)}` : '';
+  let sv = '';
+  if (c.status === 'done' && c.server_total != null) {
+    const ours = c.library + c.archived, ok = Math.abs(c.server_total - ours) <= Math.max(5, c.server_total * .01);
+    sv = `<span style="color:var(--${ok ? 'good' : 'warn'})">${ok ? '✓' : '⚠'} Immich reports <b style="color:inherit">${n(c.server_images)}</b> photos · <b style="color:inherit">${n(c.server_videos)}</b> videos${ok ? '' : ` – app read ${n(ours)}`}</span>`;
+  }
+  $('countSummary').innerHTML = c.status === 'done' ? `<span><b>${n(c.library)}</b> items</span><span><b>${n(c.photos)}</b> photos · <b>${n(c.videos)}</b> videos</span>
+    <span><b>${n(c.in_albums)}</b> in ${n(c.albums.length)} albums</span><span><b>${n(c.archived)}</b> archived</span>${sv}` : '';
   const show = (id, sc) => { const r = scopeCount(sc); $(id).textContent = r ? (r.approx ? '≤ ' : '') + n(r.v) : (c.status === 'running' ? '…' : '–'); };
   show('cAll', 'all'); show('cLib', 'library'); show('cAlb', 'albums');
   $('cArch').textContent = c.status === 'done' ? `(${n(c.archived)})` : '';
 }
 
-async function start(dry) {
-  const j = G.jobs.find(x => x.id === current), sc = scope(), cnt = scopeCount(sc);
-  const label = { all: 'all your photos', library: 'only photos not in albums', albums: 'albums only' }[sc];
-  if (sc === 'albums' && jobAlbums[current]?.selected?.length === 0) return toast('Select at least one album');
-  if (!dry && !confirm(`Upload ${label}${cnt ? ` – ${cnt.approx ? 'up to ' : ''}${n(cnt.v)} items` : ''} from “${j.name}” to ${j.google_email || 'Google Photos'}?`)) return;
-  const others = G.jobs.filter(x => x.running && x.id !== current);
-  if (!dry && others.length && !confirm(`${others.length} other migration(s) are running. They share the same Google daily quota. Start anyway?`)) return;
-  try {
-    await api(J('/start'), { method: 'POST', body: JSON.stringify({
-      dry_run: dry, scope: sc, include_archived: $('optArchived').checked, recreate_albums: sc !== 'library' && $('optAlbums').checked,
-      album_ids: sc === 'library' ? null : (jobAlbums[current]?.selected ?? null), workers: +$('optWorkers').value }) });
-    refresh();
-  } catch (e) { toast(e.message); }
-}
-async function stop() { await api(J('/stop'), { method: 'POST' }); toast('Stopping after in-flight files…'); }
-async function resetState() {
-  if (!confirm('Forget this migration\'s progress? Running it again will re-upload everything (duplicates in Google Photos).')) return;
-  try { await api(J('/reset'), { method: 'POST' }); refresh(); } catch (e) { toast(e.message); }
-}
-async function loadErrors() {
-  const rows = await api(J('/errors'));
-  $('errTable').innerHTML = rows.length ? rows.map(r => `<tr><td>${esc(r.file || r.id)}</td><td class="muted">${esc(r.error)}</td></tr>`).join('')
-    : '<tr><td class="muted">None</td></tr>';
-}
-
-/* ---------------- rendering ---------------- */
-function renderGlobal() {
-  const s = G.settings, g = G.google;
-  if (document.activeElement !== $('publicUrl')) $('publicUrl').value = s.public_url;
-  $('publicUrl').disabled = s.public_url_locked;
-  $('publicUrlHint').textContent = s.public_url_locked ? 'Set by PUBLIC_URL environment variable'
-    : s.public_url ? '' : 'Auto-detected: ' + g.app_url;
-  $('newPassword').disabled = s.password_locked;
-  $('newPassword').placeholder = s.password_set ? 'Enter a new password to change it' : 'Set a password';
-  $('pwHint').textContent = s.password_locked ? 'Set by APP_PASSWORD environment variable' : '';
-  $('btnRemovePw').style.display = s.password_set && !s.password_locked ? '' : 'none';
-  setPill('pwStatus', s.password_set ? 'ok' : 'warn', s.password_set ? 'Password protected' : 'No password');
-  $('redirectUri').textContent = g.redirect_uri;
-  setPill('secretStatus', g.client_secret === 'web' ? 'ok' : g.client_secret ? 'warn' : '',
-    g.client_secret === 'web' ? 'Web client saved' : g.client_secret ? 'Wrong type – use Web application' : 'Missing');
-  const ready = s.password_set && g.client_secret;
-  setPill('settingsPill', ready ? 'ok' : 'warn', ready ? 'Ready' : !g.client_secret ? 'Google client needed' : 'No password');
-  if (!ready && !$('settingsBox').dataset.touched) { $('settingsBox').open = true; }
-
-  if (current && !G.jobs.some(j => j.id === current)) current = null;
-  if (!current && G.jobs.length) { const saved = localStorage.getItem('i2g_job'); current = G.jobs.some(j => j.id === saved) ? saved : G.jobs[0].id; formJob = null; }
-  $('emptyState').style.display = G.jobs.length ? 'none' : 'block';
-  $('jobPanel').style.display = current ? 'block' : 'none';
-  renderTabs();
-}
-
-let lastLog = '';
+/* ================= job render ================= */
 function renderJob(j) {
-  const g = G.google, m = j.migration;
-  if (formJob !== j.id) {   // load form values once per job selection
+  const m = j.migration, g = G.google, d = DEST[j.dest];
+  // header
+  if (document.activeElement !== $('jobName')) $('jobName').value = j.name;
+  $('srcLabel').textContent = j.immich_url ? new URL(j.immich_url).host : 'Immich – not set up';
+  $('destIconUse').setAttribute('href', '#' + d.icon); $('destLabel').textContent = j.dest_label;
+  const ph = PHASE[m.phase] || [m.phase, '']; setPill('phasePill', ph[1], m.dry_run && m.running ? 'Dry run' : ph[0]);
+  $('btnStart').classList.toggle('hidden', m.running); $('btnDry').classList.toggle('hidden', m.running); $('btnStop').classList.toggle('hidden', !m.running);
+  const hasProg = Object.keys(m.stats).length > 0;
+  $('startLabel').textContent = hasProg && m.phase !== 'finished' ? 'Resume migration' : hasProg ? 'Run again' : 'Start migration';
+  const errs = m.stats.error || 0; $('errBadge').textContent = n(errs); $('errBadge').classList.toggle('hidden', !errs);
+
+  // form values (once per job)
+  if (formJob !== j.id) {
     $('immichUrl').value = j.immich_url; $('verifyTls').checked = j.verify_tls; $('immichKey').value = '';
-    const o = j.options || {};
-    $('optArchived').checked = !!o.include_archived;
-    $('optAlbums').checked = o.recreate_albums !== false;
-    const sc0 = o.scope || (o.albums_only ? 'albums' : 'all');
+    const nc = j.nextcloud;
+    $('ncUrl').value = nc.url; $('ncUser').value = nc.user; $('ncFolder').value = nc.folder; $('ncTls').checked = nc.verify_tls; $('ncPass').value = '';
+    $('ncLayout').innerHTML = Object.entries(nc.layouts).map(([k, v]) => `<option value="${k}" ${k === nc.layout ? 'selected' : ''}>${v}</option>`).join('');
+    ncExample();
+    const o = j.options || {}, sc0 = o.scope || (o.albums_only ? 'albums' : 'all');
     document.querySelector(`input[name=scope][value=${sc0}]`).checked = true;
-    $('optWorkers').value = o.workers || 4;
+    $('optArchived').checked = !!o.include_archived; $('optAlbums').checked = o.recreate_albums !== false; $('optWorkers').value = o.workers || 4;
     jobAlbums[j.id] ||= { loaded: false, selected: o.album_ids || null };
     $('albumSummary').textContent = jobAlbums[j.id].selected ? `${jobAlbums[j.id].selected.length} selected albums` : 'All albums';
-    formJob = j.id;
-    curCounts = j.counts; scopeChanged();
+    formJob = j.id; curCounts = j.counts; scopeChanged();
   }
   if (JSON.stringify(curCounts) !== JSON.stringify(j.counts)) { curCounts = j.counts; renderCounts(); }
-  if (j.counts.status === 'none' && j.immich_url && j.immich_key_set && !autoCounted[j.id] && !j.migration.running) {
-    autoCounted[j.id] = true; recount();
-  }
-  if (document.activeElement !== $('jobName')) $('jobName').value = j.name;
+  if (j.counts.status === 'none' && j.immich_url && j.immich_key_set && !autoCounted[j.id] && !m.running) { autoCounted[j.id] = true; recount(); }
+
+  // setup: source/destination
   $('keyHint').textContent = j.immich_key_hint ? `(saved ${j.immich_key_hint})` : '';
-  $('s1').classList.toggle('done', !!(j.immich_url && j.immich_key_set));
-
-  $('gNeedsClient').style.display = g.client_secret ? 'none' : 'block';
-  $('gAccount').style.display = j.google_connected ? 'block' : 'none';
-  $('gEmail').textContent = j.google_email || 'Google account connected';
-  $('gConnect').href = `/api/jobs/${j.id}/google/login`;
-  $('gConnect').style.display = j.google_connected ? 'none' : '';
-  $('gConnect').classList.toggle('disabled', !g.client_secret);
-  $('gConnect').target = g.mode === 'paste' ? '_blank' : '';
-  $('gPaste').style.display = !j.google_connected && g.mode === 'paste' && g.client_secret ? 'block' : 'none';
-  $('gDisconnect').style.display = j.google_connected ? '' : 'none';
-  setPill('gStatus', j.google_connected ? 'ok' : '', j.google_connected ? 'Connected' : 'Not connected');
-  $('s2').classList.toggle('done', j.google_connected);
-  $('s3').classList.add('done');
-
-  setPill('phase', phaseCls[m.phase] ?? '', m.phase);
-  $('btnStart').disabled = $('btnDry').disabled = m.running;
-  $('btnStop').disabled = !m.running;
-  $('btnReset').disabled = $('btnDelete').disabled = m.running;
-  $('message').textContent = m.message || '';
-  $('s4').classList.toggle('done', m.phase === 'finished');
-
-  const st = m.stats, done = st.done || 0, dup = st.dup || 0, skip = st.skipped || 0, err = st.error || 0;
-  const scope = m.total || 0, settled = Math.min(scope, done + dup + skip), pct = scope ? settled / scope * 100 : 0;
-  $('barFill').style.width = pct.toFixed(1) + '%';
-  $('progressText').textContent = scope ? `${settled.toLocaleString()} of ${scope.toLocaleString()} (${pct.toFixed(1)}%)` : '';
-  if (m.running && m.started && m.done_run) {
-    const el = Date.now()/1000 - m.started, rate = m.done_run / el, left = (m.queued - m.done_run - m.errors_run) / rate;
-    $('rateText').textContent = `${fmtBytes(m.bytes)} sent · ${(rate*60).toFixed(1)}/min · ~${fmtDur(left)} left`;
-  } else $('rateText').textContent = m.bytes ? `${fmtBytes(m.bytes)} sent this run` : '';
-  $('current').textContent = m.current.length ? 'Uploading: ' + m.current.join(', ') : '';
-  $('stScope').textContent = scope.toLocaleString(); $('stDone').textContent = done.toLocaleString();
-  $('stDup').textContent = dup.toLocaleString(); $('stSkip').textContent = skip.toLocaleString();
-  $('stErr').textContent = err.toLocaleString();
-  $('stAlb').textContent = m.albums_total ? `${m.albums_done}/${m.albums_total}` : '–';
-
-  const key = j.id + ':' + m.logs.length + ':' + (m.logs.at(-1)?.t || '');
-  if (key !== lastLog) {
-    const log = $('log'), atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 30;
-    log.innerHTML = m.logs.map(l => `<div class="${l.level}">${new Date(l.t*1000).toLocaleTimeString()}  ${esc(l.msg)}</div>`).join('');
-    if (atBottom) log.scrollTop = log.scrollHeight;
-    lastLog = key;
+  if ($('immichPill').textContent === 'Not tested' && j.immich_url && j.immich_key_set) setPill('immichPill', 'ok', 'Configured');
+  document.querySelectorAll('#destPick .dest').forEach(b => { b.classList.toggle('sel', b.dataset.dest === j.dest); b.disabled = j.has_progress && b.dataset.dest !== j.dest; });
+  $('destLock').textContent = j.has_progress ? 'Destination is locked because this migration already uploaded files. Create a new migration for another destination.' : 'Pick where your photos go.';
+  $('gBox').classList.toggle('hidden', j.dest !== 'google'); $('ncBox').classList.toggle('hidden', j.dest !== 'nextcloud');
+  $('recreateLabel').textContent = j.dest === 'nextcloud' ? 'Create Nextcloud Photos albums' : 'Recreate albums in Google Photos';
+  if (j.dest === 'google') {
+    $('gNeedsClient').classList.toggle('hidden', !!g.client_secret);
+    $('gAccount').classList.toggle('hidden', !j.google_connected); $('gEmail').textContent = j.google_email || 'Google account connected';
+    $('gConnect').href = `/api/jobs/${j.id}/google/login`; $('gConnect').classList.toggle('hidden', j.google_connected);
+    $('gConnect').classList.toggle('disabled', !g.client_secret); $('gConnect').target = g.mode === 'paste' ? '_blank' : '';
+    $('gPaste').classList.toggle('hidden', !( !j.google_connected && g.mode === 'paste' && g.client_secret));
+    $('gDisconnect').classList.toggle('hidden', !j.google_connected);
+  } else {
+    $('ncPassHint').textContent = j.nextcloud.pass_set ? '(saved)' : '';
   }
+  const info = j.nextcloud.info || {};
+  if (!$('destPill').textContent.startsWith('Testing'))
+    setPill('destPill', j.dest_connected ? 'ok' : '', j.dest_connected ? (j.dest === 'nextcloud'
+      ? `Connected · ${info.user || j.nextcloud.user}${info.free != null ? ' · ' + fmtBytes(info.free) + ' free' : ''}` : 'Connected') : 'Not connected');
+
+  renderOverview(j);
+  if (tab === 'activity') pollLog();
 }
 
-async function refreshJob() {
+function renderOverview(j) {
+  const m = j.migration, st = m.stats;
+  // readiness
+  const needs = [];
+  if (!(j.immich_url && j.immich_key_set)) needs.push('connect your Immich server');
+  if (!j.dest_connected) needs.push(`connect ${DEST[j.dest].name}`);
+  $('readiness').innerHTML = needs.length && !m.running ? `<div class="callout info">${icon('i-alert')}<div><b>Almost ready</b>To start, ${needs.join(' and ')}.
+    <div style="margin-top:8px"><button class="sm primary" onclick="showTab('setup')">Open setup</button></div></div></div>` : '';
+
+  // ring
+  const total = m.total || 0, settled = Math.min(total, (st.done || 0) + (st.existing || 0) + (st.dup || 0) + (st.skipped || 0));
+  const pct = total ? settled / total * 100 : 0;
+  $('ringFg').style.strokeDashoffset = 326.7 * (1 - pct / 100);
+  $('pct').textContent = total ? (pct >= 99.95 || pct === 0 ? pct.toFixed(0) : pct.toFixed(1)) + '%' : '–';
+  $('pctSub').textContent = total ? `${n(settled)} of ${n(total)}` : 'not started';
+
+  // stage
+  const ph = PHASE[m.phase] || [m.phase];
+  const titles = { idle: 'Ready to start', scanning: 'Scanning your Immich library', uploading: `Uploading to ${DEST[j.dest].name}`, albums: 'Building albums',
+    'dry-run': 'Dry run', finished: m.dry_run ? 'Dry run complete' : 'Migration complete', stopped: 'Stopped – ready to resume', quota: 'Paused – Google daily limit', error: 'Stopped by an error' };
+  $('stageTitle').innerHTML = (m.running ? icon('i-loader', 'i spin') : m.phase === 'finished' ? `<span style="color:var(--good)">${icon('i-check')}</span>` :
+    ['error'].includes(m.phase) ? `<span style="color:var(--crit)">${icon('i-alert')}</span>` : '') + esc(titles[m.phase] || ph[0]);
+  const processed = (m.done_run || 0) + (m.existing_run || 0) + (m.errors_run || 0);
+  $('stageSub').textContent = m.phase === 'uploading' && m.running ? `${n(processed)} of ${n(m.queued)} files processed this run`
+    : m.phase === 'finished' && !m.dry_run ? `Uploaded ${n(m.done_run)}${m.existing_run ? `, already there ${n(m.existing_run)}` : ''}${m.dup_run ? `, duplicates ${n(m.dup_run)}` : ''}${m.errors_run ? ` · ${n(m.errors_run)} failed – press Run again to retry them` : ''}`
+    : m.stage || m.message || (m.phase === 'idle' ? 'Check the Setup tab, try a Dry run, then Start.' : '');
+
+  // stepper
+  const order = ['scanning', 'uploading', 'albums', 'finished'], labels = ['Scan', 'Upload', 'Albums', 'Done'];
+  let at = order.indexOf(m.phase === 'dry-run' ? 'uploading' : m.phase);
+  const terminal = ['stopped', 'quota', 'error'].includes(m.phase);
+  $('stepper').innerHTML = order.map((p, i) => {
+    let cls = '';
+    if (m.phase === 'finished') cls = 'done';
+    else if (at >= 0) cls = i < at ? 'done' : i === at ? 'now' : '';
+    return `<div class="st ${cls}"><span class="dot">${cls === 'done' ? icon('i-check', 'i') : ''}</span>${labels[i]}</div>`;
+  }).join('');
+  if (terminal || m.phase === 'idle') $('stepper').querySelectorAll('.st').forEach(e => e.className = 'st');
+
+  // metrics
+  const parts = [];
+  if (m.running && m.phase === 'uploading') {
+    parts.push(`<span>Speed <b>${fmtBytes(m.rate_bps)}/s</b></span>`, `<span><b>${(m.rate_ipm || 0).toFixed(1)}</b> files/min</span>`,
+               `<span>Time left <b>${fmtDur(m.eta)}</b></span>`, `<span>Queue <b>${n(m.remaining)}</b></span>`);
+  }
+  if (m.started) parts.push(`<span>${m.running ? 'Running for' : 'Last run'} <b>${fmtDur((m.finished && !m.running ? m.finished : Date.now() / 1000) - m.started)}</b></span>`);
+  if (m.bytes) parts.push(`<span>Sent <b>${fmtBytes(m.bytes)}</b></span>`);
+  if (m.plan) parts.push(`<span>This run: <b>${n(m.plan.todo)}</b> to upload${m.plan.done_before ? `, <b>${n(m.plan.done_before)}</b> done earlier` : ''}</span>`);
+  if (m.albums_total && (m.phase === 'albums' || m.albums_done)) parts.push(`<span>Albums <b>${m.albums_done}/${m.albums_total}</b></span>`);
+  $('metrics').innerHTML = parts.join('');
+
+  // kpis
+  const k = [
+    ['Uploaded', st.done, C.done, m.done_run ? `+${n(m.done_run)} this run` : ''],
+    ['Already there', st.existing, C.existing, 'skipped, no re-upload'],
+    ['Duplicates', st.dup, C.dup, 'same file in Immich'],
+    ['Skipped', st.skipped, C.skipped, 'e.g. too large'],
+    ['Errors', st.error, C.error, st.error ? 'see Activity' : 'none'],
+    ['Data sent', null, null, 'this run'],
+  ];
+  $('kpis').innerHTML = k.map(([l, v, c, s]) => `<div class="kpi"><div class="l">${c ? `<i style="background:${c}"></i>` : ''}${l}</div>
+    <div class="v">${v === null ? fmtBytes(m.bytes) : n(v)}</div><div class="s">${s}</div></div>`).join('');
+
+  // last error
+  const le = m.last_error;
+  $('lastError').innerHTML = m.phase === 'error' ? `<div class="callout err">${icon('i-alert')}<div><b>The run stopped</b>${esc(m.message)}</div></div>`
+    : m.phase === 'quota' ? `<div class="callout warn">${icon('i-alert')}<div><b>Google daily upload limit reached</b>${esc(m.message)}</div></div>`
+    : le && m.running ? `<div class="callout warn">${icon('i-alert')}<div><b>Last error · ${fmtTime(le.t)}</b>${esc(le.msg)}</div></div>` : '';
+
+  // workers
+  $('wCount').textContent = `${m.workers.length} active`;
+  $('workers').innerHTML = m.workers.length ? m.workers.map(w => `<div class="worker"><span class="ft">${icon(w.type === 'VIDEO' ? 'i-video' : 'i-image')}</span>
+      <span class="fn" title="${esc(w.file)}">${esc(w.file)}</span><span class="fs">${w.size ? fmtBytes(w.size) : ''}</span>
+      <span class="wstage">${icon('i-loader', 'i spin')}${esc(w.stage)} · ${fmtDur(w.elapsed)}</span></div>`).join('')
+    : `<div class="empty">${m.running ? esc(m.stage || 'Preparing…') : 'Nothing running.'}</div>`;
+
+  // feed
+  const ev = m.logs.filter(e => e.level !== 'debug').slice(-9).reverse();
+  $('feed').innerHTML = ev.length ? ev.map(e => `<div class="e"><time>${fmtTime(e.t)}</time><span>${e.level !== 'info' ? `<span class="lv ${e.level}">${e.level}</span> ` : ''}${esc(e.msg)}</span></div>`).join('')
+    : '<div class="empty">No activity yet.</div>';
+}
+
+/* ================= activity log ================= */
+const logState = { last: 0, levels: new Set(JSON.parse(localStorage.getItem('i2g_lv') || '["error","warn","info"]')), busy: false,
+  reset() { this.last = 0; $('log').innerHTML = ''; } };
+document.querySelectorAll('#lvSeg button').forEach(b => {
+  b.classList.toggle('on', logState.levels.has(b.dataset.lv));
+  b.onclick = () => { logState.levels.has(b.dataset.lv) ? logState.levels.delete(b.dataset.lv) : logState.levels.add(b.dataset.lv);
+    b.classList.toggle('on'); localStorage.setItem('i2g_lv', JSON.stringify([...logState.levels])); reloadLog(); };
+});
+let logT; function debounceLog() { clearTimeout(logT); logT = setTimeout(reloadLog, 300); }
+function logQuery(extra = '') {
+  return `levels=${[...logState.levels].join(',')}&q=${encodeURIComponent($('logQ').value)}&run=${$('runSel').value || 0}${extra}`;
+}
+function logRow(e) {
+  return `<div class="r ${e.level}"><span class="t">${new Date(e.t * 1000).toLocaleString([], {month:'short', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit'})}</span>
+    <span class="lv ${e.level}">${e.level}</span><span class="run">${e.run_id ? '#' + e.run_id : ''}</span><span class="m">${esc(e.msg)}</span></div>`;
+}
+async function reloadLog() {
   if (!current) return;
-  const id = current;
-  try { const j = await api(`/api/jobs/${id}`); if (id === current) renderJob(j); } catch {}
+  logState.reset();
+  try {
+    const runs = (await api(JP('/report'))).runs;
+    const cur = $('runSel').value;
+    $('runSel').innerHTML = '<option value="">All runs</option>' + runs.map(r => `<option value="${r.id}">Run #${r.id} · ${fmtDate(r.started)}${r.dry ? ' (dry)' : ''}</option>`).join('');
+    if ([...$('runSel').options].some(o => o.value === cur)) $('runSel').value = cur;
+  } catch {}
+  $('dlLog').href = JP('/log.txt?' + logQuery());
+  await pollLog(true);
 }
-async function refresh() {
-  try { G = await api('/api/state'); } catch { return; }
-  renderGlobal();
-  await refreshJob();
+async function pollLog(initial) {
+  if (!current || logState.busy || (!initial && !$('follow').checked)) return;
+  logState.busy = true;
+  try {
+    const rows = await api(JP('/events?' + logQuery(`&after=${logState.last}&limit=${initial ? 1000 : 500}`)));
+    if (rows.length) {
+      const box = $('log'), atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+      box.insertAdjacentHTML('beforeend', rows.map(logRow).join(''));
+      logState.last = rows[rows.length - 1].id;
+      while (box.children.length > 4000) box.firstChild.remove();
+      if (atBottom || initial) box.scrollTop = box.scrollHeight;
+    }
+    if (initial && !rows.length) $('log').innerHTML = '<div class="empty">No log entries match.</div>';
+    $('logInfo').textContent = `Showing ${n($('log').querySelectorAll('.r').length)} entries${$('log').children.length >= 4000 ? ' (newest 4,000 – download for the full log)' : ''}.`;
+  } catch {}
+  logState.busy = false;
 }
 
-$('settingsBox').addEventListener('toggle', () => $('settingsBox').dataset.touched = '1');
-$('newJobName').addEventListener('keydown', e => { if (e.key === 'Enter') createJob(); });
+/* ================= report ================= */
+async function loadReport() {
+  if (!current) return;
+  let r; try { r = await api(JP('/report')); } catch (e) { return toast(e.message, 'err'); }
+  $('repWhen').textContent = 'Updated ' + new Date().toLocaleTimeString();
+  $('dlCsv').href = JP('/report.csv'); $('dlErrCsv').href = JP('/report.csv?status=error,skipped');
+  const by = Object.fromEntries(r.by_status.map(x => [x.status, x]));
+  const total = Math.max(J?.migration.total || 0, r.by_status.reduce((t, x) => t + x.n, 0));
+  const segs = [['done', 'Uploaded'], ['existing', 'Already there'], ['dup', 'Duplicates'], ['skipped', 'Skipped'], ['error', 'Errors']];
+  const counted = segs.reduce((t, [k]) => t + (by[k]?.n || 0), 0), pending = Math.max(0, total - counted);
+  const all = [...segs.map(([k, l]) => [k, l, by[k]?.n || 0]), ['pending', 'Not yet processed', pending]].filter(x => x[2] > 0);
+  $('outcomeSub').textContent = total ? `${n(total)} files in scope of the latest run · ${fmtBytes(by.done?.bytes || 0)} uploaded in total` : 'Nothing processed yet.';
+  $('segbar').innerHTML = all.map(([k, l, v]) => `<i style="flex:${v}; background:${C[k]}" title="${l}: ${n(v)}"></i>`).join('');
+  $('segLegend').innerHTML = all.map(([k, l, v]) => `<span><i style="background:${C[k]}"></i>${l} <b>${n(v)}</b> <span style="color:var(--text3)">${total ? (v / total * 100).toFixed(1) + '%' : ''}</span></span>`).join('');
+
+  // by year (migrated = done + existing)
+  const years = {}; r.by_year.forEach(y => { if (!['done', 'existing'].includes(y.status)) return; years[y.year] = (years[y.year] || 0) + y.n; });
+  barChart($('yearChart'), Object.entries(years).sort((a, b) => a[0].localeCompare(b[0])));
+
+  // type split
+  const t = {}; r.by_type.forEach(x => { if (!['done', 'existing'].includes(x.status)) return; const k = x.type === 'VIDEO' ? 'VIDEO' : 'IMAGE'; t[k] ||= { n: 0, b: 0 }; t[k].n += x.n; t[k].b += x.bytes; });
+  $('typeSplit').innerHTML = [['IMAGE', 'Photos', 'i-image'], ['VIDEO', 'Videos', 'i-video']].map(([k, l, ic]) =>
+    `<div class="kpi"><div class="l">${icon(ic)} ${l}</div><div class="v">${n(t[k]?.n)}</div><div class="s">${fmtBytes(t[k]?.b)}</div></div>`).join('');
+  const ai = r.album_items;
+  $('albumStats').innerHTML = `<span><b>${n(r.albums_created)}</b> albums created</span><span><b>${n(ai.added)}</b> photos added</span>` +
+    (ai.pending ? `<span><b>${n(ai.pending)}</b> waiting for upload</span>` : '') + (ai.rejected ? `<span style="color:var(--warn)"><b style="color:inherit">${n(ai.rejected)}</b> rejected by Google</span>` : '');
+
+  // errors
+  $('errGroups').innerHTML = r.errors.length ? `<table><tr><th>Type</th><th>Cause</th><th class="num">Files</th><th>Examples</th></tr>` + r.errors.map(e =>
+    `<tr><td><span class="pill ${e.status === 'error' ? 'err' : 'warn'}">${e.status === 'error' ? 'Error' : 'Skipped'}</span></td><td>${esc(e.error || '–')}</td>
+     <td class="num">${n(e.n)}</td><td style="color:var(--text3)">${e.samples.map(esc).join(', ')}</td></tr>`).join('') + '</table>'
+    : `<div class="empty" style="color:var(--good)">${icon('i-check')} No problems.</div>`;
+
+  // runs
+  const oc = { finished: 'ok', running: 'run', stopped: 'warn', quota: 'warn', error: 'err', interrupted: 'warn' };
+  const scopeName = { all: 'All photos', albums: 'Albums', library: 'Not in albums' };
+  $('runsTable').innerHTML = r.runs.length ? `<tr><th>#</th><th>Started</th><th>Duration</th><th>Outcome</th><th>Scope</th><th class="num">Uploaded</th>
+      <th class="num">Already there</th><th class="num">Dups</th><th class="num">Skipped</th><th class="num">Errors</th><th class="num">Data</th></tr>` +
+    r.runs.map(x => `<tr><td>${x.id}</td><td>${fmtDate(x.started)}${x.dry ? ' <span class="pill plain">dry run</span>' : ''}</td>
+      <td>${fmtDur((x.finished || Date.now() / 1000) - x.started)}</td>
+      <td><span class="pill ${oc[x.outcome] || ''}" title="${esc(x.message || '')}">${esc((PHASE[x.outcome] || [x.outcome])[0])}</span></td><td>${scopeName[x.scope] || x.scope}</td>
+      <td class="num">${n(x.uploaded)}</td><td class="num">${n(x.existing)}</td><td class="num">${n(x.dups)}</td><td class="num">${n(x.skipped)}</td>
+      <td class="num">${n(x.errors)}</td><td class="num">${fmtBytes(x.bytes)}</td></tr>`).join('') : '<tr><td class="empty">No runs yet.</td></tr>';
+  $('largest').innerHTML = r.largest.length ? `<tr><th>File</th><th>Type</th><th class="num">Size</th><th>Destination</th></tr>` + r.largest.map(x =>
+    `<tr><td>${esc(x.filename)}</td><td>${x.type === 'VIDEO' ? 'Video' : 'Photo'}</td><td class="num">${fmtBytes(x.size)}</td>
+     <td style="color:var(--text3); font-family:var(--mono); font-size:12px">${r.dest === 'nextcloud' ? esc(x.dest) : 'Google Photos'}</td></tr>`).join('')
+    : '<tr><td class="empty">Nothing uploaded yet.</td></tr>';
+}
+
+function barChart(el, data) {
+  if (!data.length) { el.innerHTML = '<div class="empty">No data yet.</div>'; return; }
+  const W = Math.max(320, el.clientWidth || 480), H = 220, padL = 44, padB = 26, padT = 10;
+  const max = Math.max(...data.map(d => d[1])), nice = niceMax(max), plotW = W - padL - 8, plotH = H - padB - padT;
+  const bw = plotW / data.length, gap = Math.max(2, Math.min(10, bw * .25));
+  const ticks = [0, .25, .5, .75, 1].map(f => Math.round(nice * f));
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Files migrated per year">`;
+  ticks.forEach(t => { const y = padT + plotH - t / nice * plotH;
+    s += `<line class="grid" x1="${padL}" x2="${W - 8}" y1="${y}" y2="${y}"/><text class="axis" x="${padL - 8}" y="${y + 4}" text-anchor="end">${t >= 1000 ? (t / 1000).toFixed(t % 1000 ? 1 : 0) + 'k' : t}</text>`; });
+  const every = Math.ceil(data.length / Math.floor(plotW / 38));
+  data.forEach(([y, v], i) => {
+    const h = Math.max(v ? 2 : 0, v / nice * plotH), x = padL + i * bw + gap / 2, w = bw - gap, top = padT + plotH - h, r = Math.min(4, w / 2, h);
+    s += `<g data-i="${i}"><rect x="${padL + i * bw}" y="${padT}" width="${bw}" height="${plotH}" fill="transparent"/>
+      <path class="bar" d="M${x},${padT + plotH} V${top + r} Q${x},${top} ${x + r},${top} H${x + w - r} Q${x + w},${top} ${x + w},${top + r} V${padT + plotH} Z"/>
+      ${i % every === 0 ? `<text class="axis" x="${x + w / 2}" y="${H - 8}" text-anchor="middle">${esc(y)}</text>` : ''}</g>`;
+  });
+  s += '</svg><div class="tip"></div>';
+  el.innerHTML = s;
+  const tip = el.querySelector('.tip');
+  el.querySelectorAll('g[data-i]').forEach(g => {
+    g.addEventListener('mousemove', ev => { const [y, v] = data[+g.dataset.i]; g.classList.add('on');
+      tip.innerHTML = `<b>${esc(y === '?' ? 'Unknown date' : y)}</b>${n(v)} files`; tip.style.display = 'block';
+      const rc = el.getBoundingClientRect(); tip.style.left = Math.min(ev.clientX - rc.left + 12, rc.width - 120) + 'px'; tip.style.top = (ev.clientY - rc.top - 40) + 'px'; });
+    g.addEventListener('mouseleave', () => { g.classList.remove('on'); tip.style.display = 'none'; });
+  });
+}
+function niceMax(v) { if (v <= 5) return 5; const p = Math.pow(10, Math.floor(Math.log10(v))); for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= v) return m * p; return 10 * p; }
+
+/* ================= polling ================= */
+async function refreshGlobal() {
+  try { G = await api('/api/state'); } catch { return; }
+  renderSidebar(); if ($('settings').classList.contains('open')) renderSettings();
+  if (current && !G.jobs.some(j => j.id === current)) current = null;
+  if (!current && G.jobs.length) { const s = localStorage.getItem('i2g_job'); selectJob(G.jobs.some(j => j.id === s) ? s : G.jobs[0].id); }
+  $('welcome').classList.toggle('hidden', G.jobs.length > 0); $('jobView').classList.toggle('hidden', !current);
+}
+async function refreshJob() {
+  if (!current || !G) return;
+  const id = current;
+  try { const j = await api(`/api/jobs/${id}`); if (id === current) { J = j; renderJob(j); } } catch {}
+}
+let reportTick = 0;
+async function tick() {
+  await refreshGlobal(); await refreshJob();
+  if (tab === 'report' && J?.migration.running && ++reportTick % 5 === 0) loadReport();
+}
 const qs = new URLSearchParams(location.search);
 if (qs.get('job')) localStorage.setItem('i2g_job', qs.get('job'));
-if (qs.get('google') === 'connected') toast('Google Photos connected');
-if (qs.get('google_error')) toast('Google sign-in failed: ' + qs.get('google_error'));
+if (qs.get('google') === 'connected') { toast('Google Photos connected', 'ok'); localStorage.setItem('i2g_tab', 'setup'); }
+if (qs.get('google_error')) { toast('Google sign-in failed: ' + qs.get('google_error'), 'err'); localStorage.setItem('i2g_tab', 'setup'); }
 if (qs.toString()) history.replaceState(null, '', '/');
-refresh(); setInterval(refresh, 2000);
+tick(); setInterval(tick, 2000);
+window.addEventListener('resize', () => { if (tab === 'report') loadReport(); });
 </script>
 </body>
 </html>
