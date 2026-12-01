@@ -686,6 +686,11 @@ class Migrator:
         self.log(f"{len(assets)} items in scope ({photos} photos, {len(assets) - photos} videos)", cat="scan")
         if not recreate_albums:
             albums = []
+        if self._organize and albums and not dry:
+            ids = [al["id"] for al in albums]
+            self.state.q("UPDATE album_items SET added=0 WHERE added=1 AND album_immich_id IN (%s)" % ",".join("?" * len(ids)), *ids)
+            self.log(f"Build albums: every photo in the {len(ids)} selected albums will be (re)added - photos "
+                     f"already in an album are left as they are", cat="album")
 
         interrupted = None
         try:
@@ -1028,7 +1033,7 @@ class Migrator:
             if not ids:
                 self.inc("albums_done")
                 continue
-            if not gp_album:
+            if not gp_album or self._organize:
                 try:
                     gp_album = gp.create_album(title)
                 except (QuotaExhausted, DestinationFatal, Stopped):
@@ -1039,7 +1044,7 @@ class Migrator:
                     continue
                 self.state.q("INSERT OR REPLACE INTO albums(immich_id, title, gp_id) VALUES(?,?,?)",
                              al["id"], title, gp_album)
-                self.log(f"Created album '{title}'", cat="album")
+                self.log(f"Album '{title}' ready", cat="album")
             added, rejected = 0, []
             try:
                 for i in range(0, len(ids), BATCH):

@@ -322,14 +322,14 @@ class Nextcloud:
         return name
 
     def add_to_album(self, album, paths):
-        failed = 0
+        failed = []
         for rel in paths:
             dest = f"{self.photos_root}/{quote(album, safe='')}/{quote(rel.rsplit('/', 1)[-1], safe='')}"
             r = self._req("COPY", self._url(rel), ok=(201, 204, 409, 412), headers={"Destination": dest}, timeout=120)
-            if r.status_code == 404:
-                failed += 1
+            if r.status_code not in (201, 204, 409, 412):
+                failed.append(f"{rel} ({r.status_code})")
         if failed:
-            raise RuntimeError(f"{failed} file(s) couldn't be added to album '{album}'")
+            raise RuntimeError(f"{len(failed)} file(s) couldn't be added to album '{album}', e.g. {', '.join(failed[:3])}")
 
 
 class FileIndex:
