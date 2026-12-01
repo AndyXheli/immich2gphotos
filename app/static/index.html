@@ -1009,7 +1009,7 @@ function renderOverview(j) {
       ['Album photos', n(p.in_scope), 'in the selected albums', null],
       ['Found on Nextcloud', n(p.existing), 'will be added to albums', C.existing],
       ['Not found', n(p.missing), 'not uploaded – see Report', C.missing],
-      ['Done in earlier runs', n(p.done_before), 'already handled', null],
+      ['Done in earlier runs', n(p.done_before), 'already on Nextcloud – go straight into albums', null],
     ] : [
       ['In scope', n(p.in_scope ?? (p.todo + p.done_before + p.dups + p.skipped)), 'photos & videos', null],
       [`Already on ${destName}`, p.checked_dest ? n(p.existing) : '–', p.checked_dest ? fmtBytes(p.existing_bytes) + ' · will be skipped'
@@ -1024,7 +1024,8 @@ function renderOverview(j) {
       <div class="kpis">${tiles.map(([l, v, s2, c]) => `<div class="kpi"><div class="l">${c ? `<i style="background:${c}"></i>` : ''}${l}</div><div class="v">${v}</div><div class="s">${s2}</div></div>`).join('')}</div>
       ${p.unchecked ? `<div class="hint" style="margin-top:12px">${n(p.unchecked)} file(s) couldn't be checked in advance because Immich doesn't report their size – they're checked during the real run and skipped if already there.</div>` : ''}
       ${p.dest === 'google' ? `<div class="hint" style="margin-top:12px">Google Photos doesn't let apps see photos they didn't upload, so files already in your Google library can't be detected.</div>` : ''}
-      ${!m.running ? `<div class="row" style="margin-top:14px"><button class="primary" onclick="start(false)">${icon('i-play')}Start migration</button></div>` : ''}</div>`;
+      ${!m.running ? `<div class="row" style="margin-top:14px"><button class="primary" onclick="start(false)">${icon('i-play')}${p.organize ? `Build albums (${n((p.existing || 0) + (p.done_before || 0))} photos)` : 'Start migration'}</button>
+        ${p.organize ? `<span class="hint" style="margin:0">Nothing will be uploaded.</span>` : ''}</div>` : ''}</div>`;
   } else $('dryCard').innerHTML = '';
 
   // kpis
