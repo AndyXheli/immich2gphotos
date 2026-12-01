@@ -1,5 +1,6 @@
 """immich2gphotos web app - FastAPI backend (multiple migration jobs)."""
 
+import asyncio
 import base64
 import datetime
 import re
@@ -10,7 +11,7 @@ import secrets
 import shutil
 import threading
 import uuid
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 from fastapi import FastAPI, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
@@ -312,22 +313,107 @@ def check_pw(pw, stored):
         return False
 
 
+SESSION_COOKIE = "i2g_session"
+PUBLIC_PATHS = ("/login", "/api/login", "/api/logout", "/oauth/callback", "/healthz")
+_fails = {}            # ip -> (count, first_fail_ts)
+
+
+def password_fingerprint():
+    """Changes whenever the password changes, so old sessions stop working."""
+    if ENV_PASSWORD:
+        return hashlib.sha256(("env:" + ENV_PASSWORD).encode()).hexdigest()
+    return load_settings().get("password_hash")
+
+
+def session_secret():
+    s = load_settings()
+    if not s.get("session_secret"):
+        s["session_secret"] = secrets.token_hex(32)
+        save_settings(s)
+    return s["session_secret"]
+
+
+def make_session(days):
+    exp = int(time.time() + days * 86400)
+    sig = hashlib.sha256(f"{session_secret()}|{password_fingerprint()}|{exp}".encode()).hexdigest()
+    return f"{exp}.{sig}"
+
+
+def valid_session(tok):
+    try:
+        exp, sig = tok.split(".", 1)
+        if int(exp) < time.time():
+            return False
+        want = hashlib.sha256(f"{session_secret()}|{password_fingerprint()}|{exp}".encode()).hexdigest()
+        return secrets.compare_digest(sig, want)
+    except Exception:
+        return False
+
+
+def password_ok(pw):
+    return secrets.compare_digest(pw, ENV_PASSWORD) if ENV_PASSWORD else check_pw(pw, load_settings().get("password_hash") or "")
+
+
+def set_session_cookie(request, resp, remember=True):
+    days = 30 if remember else 1
+    secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+    resp.set_cookie(SESSION_COOKIE, make_session(days), max_age=days * 86400 if remember else None,
+                    httponly=True, samesite="lax", secure=secure, path="/")
+
+
 @app.middleware("http")
-async def basic_auth(request: Request, call_next):
-    stored = None if ENV_PASSWORD else load_settings().get("password_hash")
-    if (ENV_PASSWORD or stored) and request.url.path not in ("/oauth/callback", "/healthz"):
+async def require_login(request: Request, call_next):
+    if password_fingerprint() and request.url.path not in PUBLIC_PATHS:
+        ok = valid_session(request.cookies.get(SESSION_COOKIE, ""))
         hdr = request.headers.get("authorization", "")
-        ok = False
-        if hdr.startswith("Basic "):
+        if not ok and hdr.startswith("Basic "):          # still works for scripts / curl
             try:
-                _, pw = base64.b64decode(hdr[6:]).decode().split(":", 1)
-                ok = secrets.compare_digest(pw, ENV_PASSWORD) if ENV_PASSWORD else check_pw(pw, stored)
+                ok = password_ok(base64.b64decode(hdr[6:]).decode().split(":", 1)[1])
             except Exception:
                 ok = False
         if not ok:
-            return JSONResponse({"detail": "auth required"}, status_code=401,
-                                headers={"WWW-Authenticate": 'Basic realm="immich2gphotos"'})
+            if request.url.path.startswith("/api/") or request.method != "GET":
+                return JSONResponse({"detail": "Sign in required", "login": True}, status_code=401)
+            nxt = request.url.path + (("?" + request.url.query) if request.url.query else "")
+            return RedirectResponse("/login" + ("" if nxt == "/" else "?next=" + quote(nxt)), status_code=303)
     return await call_next(request)
+
+
+@app.get("/login")
+def login_page():
+    if not password_fingerprint():
+        return RedirectResponse("/", status_code=303)
+    return FileResponse(os.path.join(HERE, "static", "login.html"), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/login")
+async def login(request: Request):
+    body = await request.json()
+    ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "?").split(",")[0].strip()
+    n, first = _fails.get(ip, (0, time.time()))
+    if time.time() - first > 900:
+        n, first = 0, time.time()
+    if n >= 8:
+        wait = int(900 - (time.time() - first)) // 60 + 1
+        raise HTTPException(429, f"Too many wrong attempts. Try again in {wait} min.")
+    if not password_fingerprint():
+        return {"ok": True}
+    if not password_ok(body.get("password") or ""):
+        _fails[ip] = (n + 1, first)
+        await asyncio.sleep(0.6)
+        left = 8 - (n + 1)
+        raise HTTPException(401, "That password isn't right." + (f" {left} tries left." if left <= 3 else ""))
+    _fails.pop(ip, None)
+    resp = JSONResponse({"ok": True})
+    set_session_cookie(request, resp, bool(body.get("remember", True)))
+    return resp
+
+
+@app.post("/api/logout")
+def logout():
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(SESSION_COOKIE, path="/")
+    return resp
 
 
 # ----------------------------------------------------------------------------- oauth helpers
@@ -406,7 +492,10 @@ async def set_settings(request: Request):
     if body.get("remove_password") and not ENV_PASSWORD:
         s.pop("password_hash", None)
     save_settings(s)
-    return {"ok": True}
+    resp = JSONResponse({"ok": True})
+    if body.get("new_password") and not ENV_PASSWORD:
+        set_session_cookie(request, resp)        # keep this browser signed in with the new password
+    return resp
 
 
 @app.post("/api/google/client-secret")

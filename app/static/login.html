@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in · Immich Migrator</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..700&display=swap" rel="stylesheet">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%235b6cff'/%3E%3Cpath d='M9 12h11l-3-3M23 20H12l3 3' stroke='white' stroke-width='2.4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<script>
+  try { const t = localStorage.getItem('i2g_theme'); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
+</script>
+<style>
+:root, [data-theme=light] {
+  --paper: #eceff3; --surface: #fff; --line: #dfe4ea; --line2: #cfd6df;
+  --text: #17212d; --text2: #4d5a69; --text3: #8592a2;
+  --accent: #2450d6; --accent-ink: #fff; --accent-soft: rgb(36 80 214 / .10);
+  --crit: #cf3a3a; --frame-empty: #dfe4ea; --frame-edge: #c5cdd7;
+  --shadow: 0 1px 2px rgb(23 33 45 / .05), 0 18px 50px rgb(23 33 45 / .08);
+  color-scheme: light;
+}
+[data-theme=dark] {
+  --paper: #0c1522; --surface: #111d2e; --line: #213149; --line2: #2b3e5a;
+  --text: #e6edf6; --text2: #a6b4c7; --text3: #6c7d94;
+  --accent: #7097ff; --accent-ink: #0c1522; --accent-soft: rgb(112 151 255 / .14);
+  --crit: #f06464; --frame-empty: #1c2b42; --frame-edge: #2b3e5a;
+  --shadow: 0 18px 60px rgb(0 0 0 / .45);
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme=light]) {
+  --paper: #0c1522; --surface: #111d2e; --line: #213149; --line2: #2b3e5a;
+  --text: #e6edf6; --text2: #a6b4c7; --text3: #6c7d94;
+  --accent: #7097ff; --accent-ink: #0c1522; --accent-soft: rgb(112 151 255 / .14);
+  --crit: #f06464; --frame-empty: #1c2b42; --frame-edge: #2b3e5a;
+  --shadow: 0 18px 60px rgb(0 0 0 / .45);
+  color-scheme: dark;
+} }
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0; background: var(--paper); color: var(--text);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  display: grid; place-items: center; padding: 24px;
+}
+main { width: 100%; max-width: 400px; }
+.card {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 18px;
+  box-shadow: var(--shadow); padding: 34px 32px 28px;
+}
+.brand { display: flex; align-items: center; gap: 12px; margin-bottom: 26px; }
+.mark {
+  width: 40px; height: 40px; border-radius: 11px; background: var(--accent); color: var(--accent-ink);
+  display: grid; place-items: center; flex: none;
+}
+.mark svg { width: 22px; height: 22px; }
+.brand b { display: block; font: 650 17px/1.2 "Bricolage Grotesque", system-ui, sans-serif; }
+.brand span { font-size: 13px; color: var(--text3); }
+
+h1 { font: 650 26px/1.15 "Bricolage Grotesque", system-ui, sans-serif; letter-spacing: -.01em; margin: 0 0 6px; }
+.lede { margin: 0 0 22px; color: var(--text2); font-size: 14px; }
+
+/* the film strip: one frame per character typed, runs across on success */
+.frames { display: grid; grid-template-columns: repeat(16, 1fr); gap: 3px; margin: 0 0 22px; padding: 5px 0;
+  border-top: 2px dotted var(--frame-edge); border-bottom: 2px dotted var(--frame-edge); }
+.frames i { height: 14px; border-radius: 2px; background: var(--frame-empty); transition: background .12s; }
+.frames i.on { background: var(--accent); }
+.frames.bad i.on { background: var(--crit); }
+.frames.go i { animation: run .5s ease-out forwards; animation-delay: calc(var(--n) * 22ms); }
+@keyframes run { to { background: var(--accent); } }
+.frames.bad { animation: shake .32s; }
+@keyframes shake { 25% { transform: translateX(-5px); } 75% { transform: translateX(5px); } }
+
+label.f { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+.field { position: relative; }
+input[type=password], input[type=text] {
+  width: 100%; height: 46px; border-radius: 10px; border: 1px solid var(--line2); background: var(--surface);
+  color: var(--text); font: inherit; padding: 0 74px 0 14px; outline: none; transition: border-color .15s, box-shadow .15s;
+}
+input:focus { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+input[aria-invalid=true] { border-color: var(--crit); }
+.show {
+  position: absolute; right: 6px; top: 6px; height: 34px; padding: 0 10px; border: 0; border-radius: 7px;
+  background: transparent; color: var(--text2); font: 600 13px system-ui, sans-serif; cursor: pointer;
+}
+.show:hover { background: var(--accent-soft); color: var(--accent); }
+.err { min-height: 20px; margin: 7px 0 4px; font-size: 13px; color: var(--crit); }
+.remember { display: flex; align-items: center; gap: 9px; font-size: 14px; color: var(--text2); margin: 4px 0 20px; cursor: pointer; }
+.remember input { width: 17px; height: 17px; accent-color: var(--accent); margin: 0; }
+button.primary {
+  width: 100%; height: 46px; border: 0; border-radius: 10px; background: var(--accent); color: var(--accent-ink);
+  font: 600 15px system-ui, sans-serif; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px;
+}
+button.primary:hover { filter: brightness(1.08); }
+button.primary:disabled { opacity: .7; cursor: default; }
+button:focus-visible, .remember input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.spin { width: 16px; height: 16px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: sp .7s linear infinite; }
+@keyframes sp { to { transform: rotate(360deg); } }
+
+details { margin-top: 18px; font-size: 13px; color: var(--text3); text-align: center; }
+details summary { cursor: pointer; list-style: none; }
+details summary::-webkit-details-marker { display: none; }
+details summary:hover { color: var(--text2); }
+details p { text-align: left; margin: 10px 0 0; color: var(--text2); line-height: 1.55; }
+code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--accent-soft); padding: 1px 5px; border-radius: 4px; }
+@media (max-width: 440px) { .card { padding: 26px 20px 22px; } body { padding: 14px; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } .frames.go i { background: var(--accent); } }
+</style>
+</head>
+<body>
+<main>
+  <form class="card" id="form" novalidate>
+    <div class="brand">
+      <div class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9h12l-3-3M19 15H7l3 3"/></svg></div>
+      <div><b>Immich Migrator</b><span>Any photo library → anywhere</span></div>
+    </div>
+
+    <h1>Welcome back</h1>
+    <p class="lede">Enter the password for this server to see your migrations.</p>
+
+    <div class="frames" id="frames" aria-hidden="true"></div>
+
+    <label class="f" for="pw">Password</label>
+    <div class="field">
+      <input id="pw" type="password" autocomplete="current-password" autofocus required aria-describedby="err">
+      <button type="button" class="show" id="show" aria-label="Show password">Show</button>
+    </div>
+    <div class="err" id="err" role="alert"></div>
+
+    <label class="remember"><input type="checkbox" id="remember" checked> Keep me signed in for 30 days</label>
+
+    <button class="primary" id="go" type="submit">Sign in</button>
+
+    <details>
+      <summary>Forgot the password?</summary>
+      <p>If you set it in the stack as <code>APP_PASSWORD</code>, change it there and redeploy.
+        Otherwise delete the <code>password_hash</code> line from <code>/data/settings.json</code> and restart the container, then set a new one under Settings.</p>
+    </details>
+  </form>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const N = 16, frames = $('frames'), pw = $('pw'), err = $('err'), go = $('go');
+frames.innerHTML = Array.from({ length: N }, (_, i) => `<i style="--n:${i}"></i>`).join('');
+const cells = [...frames.children];
+function paint() {
+  const n = Math.min(pw.value.length, N);
+  cells.forEach((c, i) => c.classList.toggle('on', i < n));
+}
+pw.addEventListener('input', () => { paint(); frames.classList.remove('bad'); err.textContent = ''; pw.removeAttribute('aria-invalid'); });
+$('show').onclick = () => {
+  const hidden = pw.type === 'password';
+  pw.type = hidden ? 'text' : 'password';
+  $('show').textContent = hidden ? 'Hide' : 'Show';
+  $('show').setAttribute('aria-label', hidden ? 'Hide password' : 'Show password');
+  pw.focus();
+};
+function nextUrl() {
+  const n = new URLSearchParams(location.search).get('next') || '/';
+  return n.startsWith('/') && !n.startsWith('//') ? n : '/';
+}
+$('form').addEventListener('submit', async e => {
+  e.preventDefault();
+  if (!pw.value) { err.textContent = 'Enter your password.'; pw.setAttribute('aria-invalid', 'true'); return; }
+  go.disabled = true; go.innerHTML = '<span class="spin"></span>Signing in';
+  try {
+    const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: pw.value, remember: $('remember').checked }) });
+    const b = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(b.detail || 'Sign in failed');
+    frames.classList.add('go');
+    go.innerHTML = 'Signed in';
+    setTimeout(() => location.replace(nextUrl()), matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 520);
+  } catch (ex) {
+    err.textContent = ex.message;
+    pw.setAttribute('aria-invalid', 'true');
+    frames.classList.remove('bad'); void frames.offsetWidth; frames.classList.add('bad');
+    go.disabled = false; go.textContent = 'Sign in';
+    pw.select();
+  }
+});
+</script>
+</body>
+</html>

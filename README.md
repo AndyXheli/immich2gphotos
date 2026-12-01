@@ -80,6 +80,8 @@ You can close the browser and the migration keeps running. Stop it at any time; 
 - All state lives in `/data`: shared settings and OAuth client at the top level, and each migration in `jobs/<id>/` (config, Google token, progress DB). These files are created with `600` permissions. Data from the single-migration version is moved automatically into "Migration 1".
 - Migrations can run at the same time, but they share the Google project's daily quota.
 - Set a password in **App access** (or with `APP_PASSWORD`). The app holds your Immich key and Google token.
+  With a password set, the app shows a sign-in page and keeps you signed in for up to 30 days (cookie). Changing the password signs out every other browser. After 8 wrong tries from one IP, sign-in pauses for 15 minutes. Scripts can still use HTTP basic auth (any username).
+  Forgot it? Remove `password_hash` from `/data/settings.json` and restart, or change `APP_PASSWORD` in the stack.
 - Uploads are stored at original quality and count against your Google storage.
 - Live Photos: only the still image is uploaded. Trashed, hidden, and locked assets are skipped. Duplicates (same checksum) are uploaded once.
 - **Reset progress** makes the app forget what it already uploaded. Running again after a reset creates duplicates in Google Photos.

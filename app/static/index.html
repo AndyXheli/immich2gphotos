@@ -386,6 +386,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
     <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
     <symbol id="i-sync" viewBox="0 0 24 24"><path d="M20 12a8 8 0 0 1-13.7 5.7M4 12a8 8 0 0 1 13.7-5.7M18 3v4h-4M6 21v-4h4"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h10"/></symbol>
     <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></symbol>
   </defs>
 </svg>
@@ -400,6 +401,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
       <button class="primary full" onclick="openWizard()"><svg class="i"><use href="#i-plus"/></svg>New migration</button>
       <button class="ghost full" onclick="openSettings()"><svg class="i"><use href="#i-gear"/></svg>Settings <span id="setWarn" class="pill warn hidden" style="margin-left:auto">Needs attention</span></button>
       <button class="ghost full" onclick="toggleTheme()" id="themeBtn"><svg class="i"><use href="#i-moon"/></svg><span id="themeLabel">Dark mode</span></button>
+      <button class="ghost full hidden" onclick="signOut()" id="signOutBtn"><svg class="i"><use href="#i-logout"/></svg><span>Sign out</span></button>
     </div>
   </aside>
 
@@ -784,9 +786,11 @@ function toast(msg, kind = '') { const t = document.createElement('div'); t.clas
 async function api(path, opts = {}) {
   const r = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts });
   const body = await r.json().catch(() => ({}));
+  if (r.status === 401 && body.login) { location.replace('/login?next=' + encodeURIComponent(location.pathname + location.search)); throw new Error('Signed out'); }
   if (!r.ok) throw new Error(body.detail || r.statusText);
   return body;
 }
+async function signOut() { await fetch('/api/logout', { method: 'POST' }); location.replace('/login'); }
 const JP = p => `/api/jobs/${current}${p}`;
 function setPill(el, cls, text) { el = typeof el === 'string' ? $(el) : el; el.className = 'pill ' + (cls || ''); el.textContent = text; }
 function copy(t) { navigator.clipboard?.writeText(t).then(() => toast('Copied', 'ok')); }
@@ -808,6 +812,7 @@ function renderSidebar() {
       ${j.total ? `<span class="minibar ${j.phase === 'error' ? 'err' : ''}">${Array.from({ length: 12 }, (_, i) => `<i class="${(i + 1) / 12 * 100 <= pct + 0.01 ? 'on' : ''}"></i>`).join('')}</span>` : ''}</span></button>`;
   }).join('') : '<div class="hint" style="padding:6px 10px">No migrations yet.</div>';
   const needGoogle = G.jobs.some(j => j.dest === 'google') && !G.google.client_secret;
+  $('signOutBtn').classList.toggle('hidden', !G.settings.password_set);
   $('setWarn').classList.toggle('hidden', !(needGoogle || !G.settings.password_set));
 }
 
