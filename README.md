@@ -16,6 +16,9 @@ A self-hosted web app that migrates a photo library – photos, videos, albums, 
 3. Choose the folder (default `Photos`) and layout (Year / Month, Year, or a single folder).
 4. Files with the same name and size already in the target folder are skipped, so photos uploaded earlier (e.g. by the iOS app) aren't duplicated. Different files with the same name get a suffix – nothing is ever overwritten.
 5. **Live Photos**: with *Include Live Photo videos* on, the video half of each Live Photo is saved next to the photo with the same name (`IMG_1234.HEIC` + `IMG_1234.MOV`). The app then links each pair with Nextcloud's `metadata-files-live-photo` property (Nextcloud 28+, the same link the Nextcloud mobile apps set), so the Files and Photos apps show one Live Photo and hide the separate video. Memories pairs them too. Google Photos can't pair them over its API, so Google migrations upload the still only.
+   - Each pair is tagged as soon as both halves are uploaded, and the app reads the tag back to make sure Nextcloud kept it.
+   - **Fix Live Photos on Nextcloud** (⋯ menu, or *Retag Live Photos already on Nextcloud* under What to copy) goes over every file in the destination folder and tags any photo + video with the same name in the same folder (`IMG_1234.HEIC` + `IMG_1234.MOV`) that isn't linked yet, like the iOS app does. Use it for files copied by older versions, by a stopped run, or by anything else. Already-linked pairs are left alone.
+   - Nextcloud only hides the video half when it's a `.MOV`. `.MP4` pairs are linked but the clip still shows in Files.
 6. Large uploads: if Nextcloud is behind a reverse proxy, allow large request bodies (Nginx Proxy Manager: `client_max_body_size 0;`). Files over 100 MB are sent in 50 MB chunks.
 
 ## Sources

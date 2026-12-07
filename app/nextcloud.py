@@ -15,6 +15,10 @@ import requests
 from migrator import DestinationFatal, ExistingToken
 
 DAV = "{DAV:}"
+OC = "{http://owncloud.org/ns}"
+NC = "{http://nextcloud.org/ns}"
+LIVE_STILL_EXT = (".heic", ".heif", ".jpg", ".jpeg", ".png", ".dng")
+LIVE_VIDEO_EXT = (".mov", ".mp4")
 CHUNK = 50 * 1024**2          # chunk size for large uploads (Nextcloud chunking v2: 5 MB - 5 GB)
 CHUNK_THRESHOLD = 100 * 1024**2
 LAYOUTS = {"year/month": "Year / Month", "year": "Year", "flat": "Single folder"}
@@ -343,6 +347,86 @@ class Nextcloud:
         status = " ".join(x.text or "" for x in ET.fromstring(r.content).iter(f"{DAV}status"))
         return " 200" in status
 
+    def _live_value(self, rel):
+        """Read back nc:metadata-files-live-photo (None if not set)."""
+        body = ('<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:nc="http://nextcloud.org/ns">'
+                '<d:prop><nc:metadata-files-live-photo/></d:prop></d:propfind>')
+        r = self._req("PROPFIND", self._url(rel), ok=(207, 404), data=body,
+                      headers={"Depth": "0", "Content-Type": "application/xml"}, timeout=60)
+        if r.status_code != 207:
+            return None
+        for ps in ET.fromstring(r.content).iter(f"{DAV}propstat"):
+            if " 200" in (ps.findtext(f"{DAV}status") or ""):
+                v = ps.findtext(f".//{NC}metadata-files-live-photo")
+                return (v or "").strip() or None
+        return None
+
+    def scan_live_pairs(self, progress=None, stop=None):
+        """Walk the destination like the Nextcloud iOS app sees it: a photo and a video with the same name
+        in the same folder (IMG_1234.HEIC + IMG_1234.MOV) are one Live Photo. Returns pairs plus counts."""
+        body = ('<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns" '
+                'xmlns:nc="http://nextcloud.org/ns"><d:prop><d:resourcetype/><d:getcontenttype/><oc:fileid/>'
+                '<nc:metadata-files-live-photo/></d:prop></d:propfind>')
+        pairs, stats = [], {"folders": 0, "ambiguous": 0, "mp4": 0}
+        queue = [self.folder]
+        while queue:
+            if stop and stop.is_set():
+                break
+            d = queue.pop()
+            stats["folders"] += 1
+            if progress and (stats["folders"] == 1 or stats["folders"] % 25 == 0):
+                progress(stats["folders"], len(pairs))
+            r = self._req("PROPFIND", self._url(d), ok=(207, 404), data=body,
+                          headers={"Depth": "1", "Content-Type": "application/xml"}, timeout=180)
+            if r.status_code != 207:
+                continue
+            me = unquote(urlparse(self._url(d)).path).rstrip("/")
+            groups = collections.defaultdict(lambda: {"img": [], "vid": []})
+            for resp in ET.fromstring(r.content).iter(f"{DAV}response"):
+                href = unquote(urlparse(resp.findtext(f"{DAV}href") or "").path).rstrip("/")
+                if href == me:
+                    continue
+                name = href.rsplit("/", 1)[-1]
+                rel = f"{d}/{name}" if d else name
+                if resp.find(f".//{DAV}resourcetype/{DAV}collection") is not None:
+                    queue.append(rel)
+                    continue
+                stem, ext = os.path.splitext(name)
+                ext = ext.lower()
+                f = {"rel": rel, "id": self._numeric_id(resp.findtext(f".//{OC}fileid")),
+                     "type": (resp.findtext(f".//{DAV}getcontenttype") or "").lower(),
+                     "link": (resp.findtext(f".//{NC}metadata-files-live-photo") or "").strip() or None}
+                if f["id"]:
+                    self._fileids[rel] = f["id"]
+                if ext in LIVE_STILL_EXT:
+                    groups[stem.lower()]["img"].append(f)
+                elif ext in LIVE_VIDEO_EXT:
+                    groups[stem.lower()]["vid"].append(f)
+            for g in groups.values():
+                if not g["img"] or not g["vid"]:
+                    continue
+                if len(g["img"]) != 1 or len(g["vid"]) != 1:
+                    stats["ambiguous"] += 1
+                    continue
+                still, motion = g["img"][0], g["vid"][0]
+                if motion["type"] != "video/quicktime":
+                    stats["mp4"] += 1
+                pairs.append((still, motion))
+        return pairs, stats
+
+    def link_pair(self, still, motion):
+        """Link one scanned pair (both directions) and confirm Nextcloud stored it. Returns True if changed."""
+        want_s, want_m = str(motion["id"]), str(still["id"])
+        if still["link"] == want_s and motion["link"] == want_m:
+            return False
+        if still["link"] != want_s and not self._set_live(still["rel"], want_s):
+            raise RuntimeError("Nextcloud refused the Live Photo tag")
+        if motion["link"] != want_m and not self._set_live(motion["rel"], want_m):
+            raise RuntimeError("Nextcloud refused the Live Photo tag")
+        if self._live_value(still["rel"]) != want_s or self._live_value(motion["rel"]) != want_m:
+            raise RuntimeError("Nextcloud accepted the tag but didn't keep it - is it Nextcloud 28 or newer?")
+        return True
+
     def link_live(self, still_rel, motion_rel):
         """Link a Live Photo's still and video so Nextcloud Files/Photos treat them as one Live Photo
         (the same metadata-files-live-photo link the Nextcloud mobile apps set)."""
@@ -352,6 +436,8 @@ class Nextcloud:
         if not (self._set_live(still_rel, b) and self._set_live(motion_rel, a)):
             self.live_supported = False
             raise RuntimeError("Nextcloud didn't accept the Live Photo link (needs Nextcloud 28 or newer)")
+        if self._live_value(still_rel) != str(b) or self._live_value(motion_rel) != str(a):
+            raise RuntimeError("Nextcloud accepted the Live Photo tag but didn't keep it")
         return True
 
     def batch_create(self, items):

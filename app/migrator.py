@@ -563,11 +563,13 @@ class Migrator:
             raise RuntimeError("A migration is already running")
         self.stop_event.clear()
         self._limits = None if opts.get("dest") in FILE_DESTS else (MAX_PHOTO, MAX_VIDEO)
+        self._live_gp = None
         self._organize = bool(opts.get("organize_only")) and opts.get("dest") in FILE_DESTS
         self._src_name = opts.get("source_name") or "Immich"
         self._reset_status("scanning")
         scope = opts.get("scope") or ("albums" if opts.get("albums_only") else "all")
-        kind = "dry" if opts.get("dry_run") else ("incremental" if opts.get("since") else "full")
+        kind = ("live" if opts.get("live_repair") else "dry" if opts.get("dry_run")
+                else "incremental" if opts.get("since") else "full")
         trigger = opts.get("trigger", "manual")
         self.run_id = self.state.run_start(scope, opts.get("dest", "google"), opts.get("dry_run"), kind, trigger)
         self.set(started=time.time(), dry_run=bool(opts.get("dry_run")), scope=scope, dest=opts.get("dest", "google"),
@@ -583,18 +585,22 @@ class Migrator:
     # --- run
     def _run(self, immich, gp, opts):
         dest_name = DEST_NAMES.get(opts.get("dest"), "Google Photos")
-        label = {"dry": "Dry run", "incremental": "Incremental sync", "full": "Migration"}[self.status["kind"]]
+        label = {"dry": "Dry run", "incremental": "Incremental sync", "full": "Migration",
+                 "live": "Live Photo fix"}[self.status["kind"]]
         if self.status["trigger"] == "schedule":
             label = "Scheduled " + label[0].lower() + label[1:]
         self.log(f"{label} started → {dest_name}"
                  f"{' (' + gp.label() + ')' if gp is not None and hasattr(gp, 'label') else ''}")
         try:
-            self._scan_and_migrate(immich, gp, opts)
+            if self.status["kind"] == "live":
+                self._repair_live(gp)
+            else:
+                self._scan_and_migrate(immich, gp, opts)
             if self.stop_event.is_set():
                 self.set(phase="stopped", message="Stopped. Press Start to resume where it left off.")
             else:
-                self.set(phase="finished", message="Dry run complete - nothing was uploaded." if opts.get("dry_run")
-                         else "Migration complete.")
+                self.set(phase="finished", message=self.status.get("_live_msg") or (
+                    "Dry run complete - nothing was uploaded." if opts.get("dry_run") else "Migration complete."))
         except QuotaExhausted:
             self.set(phase="quota", message="Google daily upload limit reached. Progress is saved - press Start again tomorrow.")
             self.log("Google daily quota reached", "warn")
@@ -717,7 +723,10 @@ class Migrator:
                 self.log(f"Including the video part of {len(motion)} Live Photos (saved next to each photo"
                          + (" and linked so Nextcloud shows them as Live Photos)" if self.status["dest"] == "nextcloud" else ")"),
                          cat="scan")
-                assets += motion
+                after = collections.defaultdict(list)       # queue each video right after its photo,
+                for m in motion:                             # so pairs finish (and get tagged) as the run goes
+                    after[m["_live_of"]].append(m)
+                assets = [x for a in assets for x in [a] + after.pop(a["id"], [])] + [m for ms in after.values() for m in ms]
             for m in motion:
                 self.state.q("INSERT OR IGNORE INTO live_links(motion_id, still_id) VALUES(?,?)", m["id"], m["_live_of"])
         elif opts.get("google_live") and self.status["dest"] == "google":
@@ -746,6 +755,7 @@ class Migrator:
                      f"already in an album are left as they are", cat="album")
 
         interrupted = None
+        self._live_gp = gp if (not dry and gp is not None and hasattr(gp, "link_live") and opts.get("live_photos")) else None
         try:
             self._migrate_assets(immich, gp, assets, dry)
         except (Stopped, QuotaExhausted) as e:
@@ -868,6 +878,7 @@ class Migrator:
                 if getattr(t, "existing", False):
                     self.state.mark(a, "existing", gp_id=str(t), size=sz, run_id=self.run_id)
                     self.inc("existing_run")
+                    self._live_now(a)
                     self.log(f"Already in {dest_word}: {a['originalFileName']}", "debug", "upload", a["originalFileName"])
             if not uploads:
                 return
@@ -890,6 +901,7 @@ class Migrator:
                     gid = r["mediaItem"]["id"]
                     self.state.mark(a, "done", gp_id=gid, size=sz, run_id=self.run_id)
                     self.inc("done_run")
+                    self._live_now(a)
                     where = f" → {gid}" if self.status["dest"] in FILE_DESTS else ""
                     self.log(f"Uploaded {a['originalFileName']} ({_fmt_size(sz)}){where}", "debug", "upload",
                              a["originalFileName"])
@@ -1072,6 +1084,70 @@ class Migrator:
             ok1, bad1 = self._add_safely(gp, album_id, chunk[:mid])
             ok2, bad2 = self._add_safely(gp, album_id, chunk[mid:])
             return ok1 + ok2, bad1 + bad2
+
+    def _repair_live(self, gp):
+        """Scan Nextcloud for photo + video pairs with the same name and tag them as Live Photos,
+        the same nc:metadata-files-live-photo link the Nextcloud iOS app sets. Works for files copied
+        by any earlier run, by older versions of this app, or by something else entirely."""
+        if not hasattr(gp, "scan_live_pairs"):
+            raise DestinationFatal("Fixing Live Photos only works when the destination is Nextcloud")
+        self.set(phase="scanning")
+        self.stage("Looking for Live Photos in Nextcloud")
+        self.log(f"Looking for photo + video pairs with the same name in {gp.label()}", cat="live")
+        pairs, st = gp.scan_live_pairs(
+            progress=lambda f, n: self.stage(f"Looking for Live Photos - {f:,} folders, {n:,} found"),
+            stop=self.stop_event)
+        if self.stop_event.is_set():
+            raise Stopped()
+        self.log(f"Checked {st['folders']:,} folders: {len(pairs):,} Live Photo pairs", cat="live")
+        self.set(phase="uploading", live_total=len(pairs))
+        fixed = ok = failed = 0
+        for n, (still, motion) in enumerate(pairs, 1):
+            if self.stop_event.is_set():
+                raise Stopped()
+            if n == 1 or n % 25 == 0:
+                self.stage(f"Tagging Live Photos ({n:,}/{len(pairs):,})")
+            name = still["rel"].rsplit("/", 1)[-1] + " + " + motion["rel"].rsplit("/", 1)[-1]
+            try:
+                if gp.link_pair(still, motion):
+                    fixed += 1
+                    self.inc("done_run")
+                    self.log(f"Tagged Live Photo {name}", "debug", "live")
+                else:
+                    ok += 1
+                    self.inc("existing_run")
+            except Exception as e:  # noqa
+                failed += 1
+                self.inc("errors_run")
+                self.log(f"Couldn't tag {name}: {e}", "error", "live")
+                if failed >= 5 and not fixed:
+                    raise DestinationFatal(f"Nextcloud won't store the Live Photo tag: {e}")
+        msg = f"Live Photos: {fixed:,} newly linked, {ok:,} were already linked" + (f", {failed:,} failed" if failed else "")
+        self.log(msg + ".", "warn" if failed else "info", "live")
+        if st["mp4"]:
+            self.log(f"{st['mp4']:,} of these use an .MP4 video. They're linked, but Nextcloud only hides the video "
+                     f"half when it's a .MOV, so the clip still shows as its own file in Files.", "warn", "live")
+        if st["ambiguous"]:
+            self.log(f"Skipped {st['ambiguous']:,} names with more than one photo or video (e.g. two IMG_1234.HEIC "
+                     f"copies) - not sure which belong together.", "warn", "live")
+        self.set(_live_msg=msg + ". Refresh Nextcloud Photos to see them.")
+
+    def _live_now(self, a):
+        """Tag a Live Photo as soon as both its photo and video are on Nextcloud (the end-of-run sweep retries misses)."""
+        gp = getattr(self, "_live_gp", None)
+        if gp is None or not getattr(gp, "live_supported", True):
+            return
+        rows = self.state.q("""SELECT l.motion_id, s.gp_id, m.gp_id FROM live_links l
+                               JOIN assets s ON s.immich_id = l.still_id AND s.status IN ('done','existing','dup')
+                               JOIN assets m ON m.immich_id = l.motion_id AND m.status IN ('done','existing','dup')
+                               WHERE l.linked = 0 AND (l.still_id = ? OR l.motion_id = ?)""", a["id"], a["id"])
+        for mid, still, motion in rows:
+            try:
+                gp.link_live(still, motion)
+                self.state.q("UPDATE live_links SET linked=1, error=NULL WHERE motion_id=?", mid)
+                self.log(f"Tagged Live Photo {still.rsplit('/', 1)[-1]} + {motion.rsplit('/', 1)[-1]}", "debug", "live")
+            except Exception as e:  # noqa
+                self.state.q("UPDATE live_links SET error=? WHERE motion_id=?", str(e)[:200], mid)
 
     def _link_live_photos(self, gp):
         rows = self.state.q("""SELECT l.motion_id, s.gp_id, m.gp_id FROM live_links l

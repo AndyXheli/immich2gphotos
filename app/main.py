@@ -232,7 +232,8 @@ class Job:
                 "schedule_on": bool((c.get("schedule") or {}).get("enabled")), "next_run": c.get("next_run"),
                 "last_sync": c.get("last_sync"),
                 "google_connected": self.dest_connected(),
-                "phase": m["phase"], "running": m["running"], "total": m["total"],
+                "phase": m["phase"], "running": m["running"],
+                "total": m["total"] if m.get("kind") != "live" else sum(v for k, v in st.items() if k in ("done", "existing", "dup", "skipped", "error", "missing")),
                 "done": st.get("done", 0) + st.get("dup", 0) + st.get("skipped", 0),
                 "errors": st.get("error", 0)}
 
@@ -877,7 +878,7 @@ def launch(job, opts, trigger="manual"):
 
 def on_run_finished(job, st):
     """Advance the incremental sync point after a successful real run."""
-    if st.get("phase") == "finished" and not st.get("dry_run") and st.get("started"):
+    if st.get("phase") == "finished" and not st.get("dry_run") and st.get("started") and st.get("kind") != "live":
         job.update(last_sync=st["started"], sched_error="")
 
 
@@ -900,6 +901,25 @@ async def start(jid: str, request: Request):
         launch(job, opts)
     except LaunchError as e:
         raise HTTPException(e.status, str(e))
+    return {"ok": True}
+
+
+@app.post("/api/jobs/{jid}/fix-live")
+def fix_live(jid: str):
+    """Go over every file on Nextcloud and tag photo + video pairs as Live Photos (like the iOS app does)."""
+    job = get_job(jid)
+    if job.dest != "nextcloud":
+        raise HTTPException(400, "Fixing Live Photos works for Nextcloud destinations")
+    if not job.dest_connected():
+        raise HTTPException(400, "Connect Nextcloud for this migration first (Save & test)")
+    if job.migrator.running:
+        raise HTTPException(409, "A run is in progress - it tags Live Photos as it goes. Fix the rest when it finishes.")
+    job.migrator.on_finish = lambda st: on_run_finished(job, st)
+    try:
+        job.migrator.start(None, job.destination(), {"live_repair": True, "dest": "nextcloud", "trigger": "manual",
+                                                     "scope": "all", "source_name": SOURCE_NAMES.get(job.src, "Immich")})
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
     return {"ok": True}
 
 

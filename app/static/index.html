@@ -445,6 +445,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
           <div class="menu">
             <button class="ghost" onclick="toggleMenu(event)" title="More"><svg class="i"><use href="#i-dots"/></svg></button>
             <div class="menu-pop" id="moreMenu">
+              <button id="fixLiveMenu" class="hidden" onclick="fixLive()"><svg class="i"><use href="#i-sync"/></svg>Fix Live Photos on Nextcloud</button>
               <button onclick="resetState()"><svg class="i"><use href="#i-undo"/></svg>Reset progress</button>
               <button class="danger" onclick="deleteJob()"><svg class="i"><use href="#i-trash"/></svg>Delete migration</button>
             </div>
@@ -632,6 +633,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
             <label class="check" id="liveWrap" title="Uploads the short video of each Live Photo next to the photo (IMG_1234.HEIC + IMG_1234.MOV) so Nextcloud Memories plays it">
               <input type="checkbox" id="optLive" checked> Include Live Photo videos <span class="hint" style="margin:0" id="cLive"></span></label>
             <label class="check" id="recreateWrap"><input type="checkbox" id="optAlbums" checked onchange="scopeChanged()"> <span id="recreateLabel">Recreate albums</span></label>
+            <button class="link hidden" id="fixLiveBtn" onclick="fixLive()" title="Go over every file on Nextcloud and tag photo + video pairs (IMG_1234.HEIC + IMG_1234.MOV) as Live Photos, like the Nextcloud iOS app">Retag Live Photos already on Nextcloud</button>
             <span class="spacer"></span>
             <label class="check">Parallel uploads <input type="number" id="optWorkers" value="4" min="1" max="16" style="width:72px"></label>
           </div>
@@ -933,6 +935,12 @@ async function start(dry) {
 }
 const gLiveOn = () => J?.dest === 'google' && $('optGLive').checked;
 const organizeOn = () => isFileDest(J?.dest) && scope() === 'albums' && $('optOrganize').checked;
+async function fixLive() {
+  $('moreMenu').classList.remove('open');
+  if (J?.migration?.running) { toast('A run is in progress – it tags Live Photos as it goes. Fix the rest when it finishes.', 'err'); return; }
+  try { await api(JP('/fix-live'), { method: 'POST' }); toast('Checking Nextcloud for Live Photos', 'ok'); logState.reset(); showTab('overview'); refreshJob(); }
+  catch (e) { toast(e.message, 'err'); }
+}
 async function syncNow() {
   try { await api(JP('/sync'), { method: 'POST' }); toast('Incremental sync started', 'ok'); logState.reset(); showTab('overview'); refreshJob(); }
   catch (e) { toast(e.message, 'err'); }
@@ -1081,6 +1089,8 @@ function renderCounts() {
 
 /* ================= job render ================= */
 function renderJob(j) {
+  $('fixLiveMenu').classList.toggle('hidden', j.dest !== 'nextcloud');
+  $('fixLiveBtn').classList.toggle('hidden', j.dest !== 'nextcloud');
   const m = j.migration, g = G.google, d = DEST[j.dest];
   // header
   if (document.activeElement !== $('jobName')) $('jobName').value = j.name;
@@ -1189,7 +1199,9 @@ function renderOverview(j) {
     <div style="margin-top:8px"><button class="sm primary" onclick="showTab('setup')">Open setup</button></div></div></div>` : '';
 
   // ring
-  const total = m.total || 0, settled = Math.min(total, (st.done || 0) + (st.existing || 0) + (st.dup || 0) + (st.skipped || 0));
+  const live = m.kind === 'live';
+  const total = (live ? m.live_total : m.total) || 0, settled = Math.min(total, live ? (m.done_run || 0) + (m.existing_run || 0) + (m.errors_run || 0)
+    : (st.done || 0) + (st.existing || 0) + (st.dup || 0) + (st.skipped || 0));
   const pct = total ? settled / total * 100 : 0;
   renderFrames(pct, m.running, m.phase === 'error' || m.phase === 'quota');
   $('pct').textContent = total ? (pct >= 99.95 || pct === 0 ? pct.toFixed(0) : pct.toFixed(1)) + '%' : '–';
@@ -1198,13 +1210,15 @@ function renderOverview(j) {
   // stage
   const ph = PHASE[m.phase] || [m.phase];
   const incr = m.kind === 'incremental', org = m.plan?.organize;
-  const titles = { idle: 'Ready to start', scanning: incr ? 'Looking for new photos' : 'Scanning your Immich library',
+  const titles = live ? { scanning: 'Looking for Live Photos on Nextcloud', uploading: 'Tagging Live Photos', finished: 'Live Photos fixed',
+      stopped: 'Stopped', error: 'Stopped by an error' } : { idle: 'Ready to start', scanning: incr ? 'Looking for new photos' : 'Scanning your Immich library',
     uploading: org ? 'Matching album photos' : incr ? `Syncing new photos to ${DEST[j.dest].name}` : `Uploading to ${DEST[j.dest].name}`, albums: 'Building albums',
     'dry-run': 'Dry run', finished: m.dry_run ? 'Dry run complete' : org ? 'Albums built' : incr ? (m.total ? 'Sync complete' : 'Up to date – no new photos') : 'Migration complete', stopped: 'Stopped – ready to resume', quota: 'Paused – Google daily limit', error: 'Stopped by an error' };
   $('stageTitle').innerHTML = (m.running ? icon('i-loader', 'i spin') : m.phase === 'finished' ? `<span style="color:var(--good)">${icon('i-check')}</span>` :
     ['error'].includes(m.phase) ? `<span style="color:var(--crit)">${icon('i-alert')}</span>` : '') + esc(titles[m.phase] || ph[0]);
   const processed = (m.done_run || 0) + (m.existing_run || 0) + (m.errors_run || 0);
-  $('stageSub').textContent = m.phase === 'uploading' && m.running ? `${n(processed)} of ${n(m.queued)} files processed this run`
+  $('stageSub').textContent = live ? (m.running ? (m.stage || '') : m.message || '')
+    : m.phase === 'uploading' && m.running ? `${n(processed)} of ${n(m.queued)} files processed this run`
     : m.phase === 'finished' && !m.dry_run ? `Uploaded ${n(m.done_run)}${m.existing_run ? `, already there ${n(m.existing_run)}` : ''}${m.dup_run ? `, duplicates ${n(m.dup_run)}` : ''}${m.errors_run ? ` · ${n(m.errors_run)} failed – press Run again to retry them` : ''}`
     : m.stage || m.message || (m.phase === 'idle' ? 'Check the Setup tab, try a Dry run, then Start.' : '');
 
@@ -1219,6 +1233,7 @@ function renderOverview(j) {
     return `<div class="st ${cls}"><span class="dot">${cls === 'done' ? icon('i-check', 'i') : ''}</span>${labels[i]}</div>`;
   }).join('');
   if (terminal || m.phase === 'idle') $('stepper').querySelectorAll('.st').forEach(e => e.className = 'st');
+  $('stepper').classList.toggle('hidden', live);
 
   // metrics
   const parts = [];
@@ -1265,7 +1280,7 @@ function renderOverview(j) {
     ['Errors', st.error, C.error, st.error ? 'see Activity' : 'none'],
     ['Data sent', null, null, 'this run'],
   ];
-  $('kpis').innerHTML = k.filter(([l, v]) => v || l === 'Uploaded' || (l === 'Data sent' && m.bytes))
+  $('kpis').innerHTML = m.kind === 'live' ? '' : k.filter(([l, v]) => v || l === 'Uploaded' || (l === 'Data sent' && m.bytes))
     .map(([l, v, c, s2]) => `<div class="oc ${!v && v !== null ? 'zero' : ''}" title="${esc(s2)}">${c ? `<i style="background:${c}"></i>` : ''}
       <b>${v === null ? fmtBytes(m.bytes) : n(v)}</b><span>${l.toLowerCase()}</span></div>`).join('');
 
@@ -1436,7 +1451,7 @@ async function loadReport() {
   // runs
   const oc = { finished: 'ok', running: 'run', stopped: 'warn', quota: 'warn', error: 'err', interrupted: 'warn' };
   const scopeName = { all: 'All photos', albums: 'Albums', library: 'Not in albums' };
-  const kindName = { full: 'Full', incremental: 'Incremental', dry: 'Dry run' };
+  const kindName = { full: 'Full', incremental: 'Incremental', dry: 'Dry run', live: 'Live Photo fix' };
   $('runsTable').innerHTML = r.runs.length ? `<tr><th>#</th><th>Started</th><th>Type</th><th>Duration</th><th>Outcome</th><th>Scope</th><th class="num">Uploaded</th>
       <th class="num">Already there</th><th class="num">Dups</th><th class="num">Skipped</th><th class="num">Errors</th><th class="num">Data</th></tr>` +
     r.runs.map(x => `<tr><td>${x.id}</td><td>${fmtDate(x.started)}</td>
