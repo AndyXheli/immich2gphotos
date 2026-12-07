@@ -1278,6 +1278,7 @@ function renderOverview(j) {
     ['Duplicates', st.dup, C.dup, 'the same file appears twice in the source'],
     ['Skipped', st.skipped, C.skipped, 'e.g. too large'],
     ['Errors', st.error, C.error, st.error ? 'see Activity' : 'none'],
+    ['Not found', st.missing, C.missing, 'see Report'],
     ['Data sent', null, null, 'this run'],
   ];
   $('kpis').innerHTML = m.kind === 'live' ? '' : k.filter(([l, v]) => v || l === 'Uploaded' || (l === 'Data sent' && m.bytes))

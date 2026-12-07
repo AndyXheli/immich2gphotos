@@ -743,6 +743,15 @@ class Migrator:
                      f"the same request - check Google Photos for the LIVE badge", "warn", "live")
         elif opts.get("live_photos"):
             self.log("Live Photo videos aren't uploaded to Google Photos - it can't pair them", cat="scan")
+        uniq, seen_ids = [], set()
+        for a in assets:                       # one entry per asset, so the progress bar matches the outcome counts
+            if a["id"] not in seen_ids:
+                seen_ids.add(a["id"])
+                uniq.append(a)
+        if len(uniq) != len(assets):
+            self.log(f"{len(assets) - len(uniq)} items were listed twice (e.g. two photos sharing one Live Photo "
+                     f"video) - each is copied once", cat="scan")
+            assets = uniq
         photos = sum(1 for a in assets if a.get("type") != "VIDEO")
         self.set(total=len(assets), library=library)
         self.log(f"{len(assets)} items in scope ({photos} photos, {len(assets) - photos} videos)", cat="scan")
