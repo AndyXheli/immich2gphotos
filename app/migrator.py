@@ -1,6 +1,7 @@
 """Core migration engine: Immich -> Google Photos, run in a background thread."""
 
 import collections
+import motionphoto
 import json
 import os
 import sqlite3
@@ -736,11 +737,15 @@ class Migrator:
                 stills = [a for a in stills if self.state.asset_status(a["id"]) not in ("done", "dup", "skipped", "existing")][:limit]
                 assets = list(stills)
                 self.log(f"Live Photo TEST: only {len(stills)} Live Photo(s) will be uploaded in this run", "warn", "live")
-            motion_by = {m["_live_of"]: m for m in live_motion_parts(stills)}
-            for a in stills:
-                a["_pair_motion"] = motion_by.get(a["id"])
-            self.log(f"Experimental: the photo and video of {len(stills)} Live Photo(s) are sent to Google together in "
-                     f"the same request - check Google Photos for the LIVE badge", "warn", "live")
+            if not motionphoto.available():
+                self.log("Can't make Motion Photos: exiftool is missing from the container - Live Photos go up as "
+                         "stills only. Pull the latest image.", "warn", "live")
+            else:
+                motion_by = {m["_live_of"]: m for m in live_motion_parts(stills)}
+                for a in stills:
+                    a["_pair_motion"] = motion_by.get(a["id"])
+                self.log(f"{len(stills)} Live Photo(s) will be merged with their video into one Motion Photo before "
+                         f"uploading, so Google Photos shows them as one moving photo", "info", "live")
         elif opts.get("live_photos"):
             self.log("Live Photo videos aren't uploaded to Google Photos - it can't pair them", cat="scan")
         uniq, seen_ids = [], set()
@@ -876,10 +881,7 @@ class Migrator:
         dest_word = DEST_NAMES.get(self.status["dest"], "Google Photos")
 
         def flush():
-            cut = BATCH
-            if len(pending) > cut and pending[cut - 1][1].get("_pair_motion"):
-                cut -= 1                       # keep a Live Photo's photo + video in the same request
-            batch, pending[:] = pending[:cut], pending[cut:]
+            batch, pending[:] = pending[:BATCH], pending[BATCH:]
             if not batch:
                 return
             uploads = [(t, a, sz) for t, a, sz in batch if not getattr(t, "existing", False)]
@@ -893,17 +895,6 @@ class Migrator:
                 return
             results = gp.batch_create([(t, a["originalFileName"], a.get("_desc")) for t, a, _ in uploads])
             by_token = {r.get("uploadToken"): r for r in results}
-            for t, a, _ in uploads:
-                pm = a.get("_pair_motion")
-                if not pm:
-                    continue
-                mt = next((t2 for t2, a2, _ in uploads if a2 is pm), None)
-                rs, rm = by_token.get(t, {}), by_token.get(mt, {})
-                desc = lambda r: (f"media item …{r['mediaItem']['id'][-8:]} ({r['mediaItem'].get('mimeType', '?')})"
-                                  if r.get("mediaItem") else f"not created: {json.dumps(r.get('status', {}))[:120]}")
-                same = rs.get("mediaItem") and rm.get("mediaItem") and rs["mediaItem"]["id"] == rm["mediaItem"]["id"]
-                self.log(f"Live Photo {a['originalFileName']}: photo → {desc(rs)}; video {pm['originalFileName']} → {desc(rm)}"
-                         + (" - Google merged them into one item" if same else ""), "info", "live", a["originalFileName"])
             for token, a, sz in uploads:
                 r = by_token.get(token, {})
                 if r.get("mediaItem"):
@@ -943,33 +934,23 @@ class Migrator:
                 wset(stage=f"Downloading from {self._src_name}")
                 immich.download(a["id"], path, self.stop_event)
                 size = os.path.getsize(path)
+                pm = a.get("_pair_motion")
+                if pm:
+                    path = self._make_motion_photo(immich, a, pm, path, wset) or path
+                    size = os.path.getsize(path)
                 wset(stage=f"Uploading to {dest_word}", size=size)
                 token = gp.upload(path, a)
                 if not getattr(token, "existing", False):
                     self.inc("bytes", size)
                     self.rate.append((time.time(), size))
                 a["_desc"] = ((a.get("exifInfo") or {}).get("description") or "")[:1000]
-                pm = a.get("_pair_motion")
-                if pm and not getattr(token, "existing", False):
-                    mpath = path + ".motion"
-                    try:
-                        wset(stage="Downloading Live Photo video", file=f"{name} + {pm['originalFileName']}")
-                        immich.download(pm["id"], mpath, self.stop_event)
-                        msize = os.path.getsize(mpath)
-                        wset(stage=f"Uploading Live Photo video to {dest_word}")
-                        mtoken = gp.upload(mpath, pm)
-                        self.inc("bytes", msize)
-                        self.rate.append((time.time(), msize))
-                    finally:
-                        if os.path.exists(mpath):
-                            os.remove(mpath)
-                    return [(token, a, size), (mtoken, pm, msize)]
                 return token, size
             finally:
                 with self.lock:
                     self.status["workers"].pop(key, None)
-                if os.path.exists(path):
-                    os.remove(path)
+                for p in (path, os.path.join(tmpdir, a["id"])):
+                    if os.path.exists(p):
+                        os.remove(p)
 
         quota_hit, auth_err = False, None
         workers = max(1, min(int(self._opt_workers), 16))
@@ -1140,6 +1121,29 @@ class Migrator:
             self.log(f"Skipped {st['ambiguous']:,} names with more than one photo or video (e.g. two IMG_1234.HEIC "
                      f"copies) - not sure which belong together.", "warn", "live")
         self.set(_live_msg=msg + ". Refresh Nextcloud Photos to see them.")
+
+    def _make_motion_photo(self, immich, a, pm, path, wset):
+        """Download the Live Photo's video and merge it into the photo as one Motion Photo. Returns the new
+        path, or None to upload the plain photo (the reason is logged)."""
+        name = a["originalFileName"]
+        mpath, out = path + ".motion", path + ".mp"
+        try:
+            wset(stage="Downloading Live Photo video", file=f"{name} + {pm['originalFileName']}")
+            immich.download(pm["id"], mpath, self.stop_event)
+            wset(stage="Making Motion Photo")
+            motionphoto.mux(path, mpath, out)
+            self.log(f"Made Motion Photo {name} (photo + {pm['originalFileName']})", "debug", "live", name)
+            return out
+        except Stopped:
+            raise
+        except Exception as e:  # noqa
+            self.log(f"Uploading {name} as a still photo - couldn't make a Motion Photo: {e}", "warn", "live", name)
+            if os.path.exists(out):
+                os.remove(out)
+            return None
+        finally:
+            if os.path.exists(mpath):
+                os.remove(mpath)
 
     def _live_now(self, a):
         """Tag a Live Photo as soon as both its photo and video are on Nextcloud (the end-of-run sweep retries misses)."""

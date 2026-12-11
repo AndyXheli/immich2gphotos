@@ -639,8 +639,8 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
           </div>
           <div class="organize hidden" id="gLiveWrap"><label class="row" style="flex-wrap:nowrap; align-items:flex-start; cursor:pointer">
             <input type="checkbox" id="optGLive" onchange="scopeChanged()" style="margin-top:3px; accent-color:var(--accent)">
-            <span><b>Experimental: upload Live Photos as Live Photos</b> <span class="pill warn plain" style="margin-left:6px">Test</span>
-            <span class="hint" style="display:block; margin:2px 0 0">Sends each Live Photo's photo and video to Google together. Google doesn't document this, so try a few first and check the Google Photos app for the LIVE badge. If it doesn't pair them, you'll see the video as a separate short clip.</span></span></label>
+            <span><b>Upload Live Photos as Motion Photos</b> <span class="pill warn plain" style="margin-left:6px">New</span>
+            <span class="hint" style="display:block; margin:2px 0 0">Merges each Live Photo's photo and video into one Motion Photo file before uploading (the photo isn't re-encoded), so Google Photos shows one moving photo instead of a photo plus a clip. Try a few first and check them in the Google Photos app.</span></span></label>
             <div class="row" id="gLiveTestRow" style="margin:10px 0 0 26px"><label class="check">Test on only <input type="number" id="optTestLimit" value="5" min="0" max="500" style="width:72px"> Live Photos</label>
               <span class="hint" style="margin:0">(0 = all)</span></div></div>
           <label class="organize hidden" id="organizeWrap"><span class="row" style="flex-wrap:nowrap; align-items:flex-start">
@@ -921,7 +921,7 @@ async function start(dry) {
   if (sc === 'albums' && jobAlbums[current]?.selected?.length === 0) return toast('Select at least one album', 'err');
   if (!dry && organizeOn() && !confirm(`Build ${cnt ? n(cnt.v) + ' photos into ' : ''}albums from files already on ${J.dest_label}? Nothing will be uploaded.`)) return;
   if (!dry && gLiveOn() && +$('optTestLimit').value > 0) {
-    if (!confirm(`Live Photo test: upload ${$('optTestLimit').value} Live Photo(s) (photo + video together) to ${J.dest_label}? Nothing else is uploaded in this run.`)) return;
+    if (!confirm(`Test: upload ${$('optTestLimit').value} Live Photo(s) as Motion Photos to ${J.dest_label}? Nothing else is uploaded in this run.`)) return;
   } else if (!dry && !organizeOn() && !confirm(`Upload ${label}${cnt ? ` (${cnt.approx ? 'up to ' : ''}${n(cnt.v)} items)` : ''} to ${J.dest_label}?`)) return;
   const others = G.jobs.filter(x => x.running && x.id !== current && x.dest === 'google' && J.dest === 'google');
   if (!dry && others.length && !confirm(`${others.length} other Google migration(s) are running and share the same daily quota. Start anyway?`)) return;
